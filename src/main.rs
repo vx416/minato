@@ -1,4 +1,5 @@
 fn main() {
+    #[cfg(feature = "tracing-subscriber")]
     tracing_subscriber::fmt::init();
     tracing::info!("Starting minato server...");
 
