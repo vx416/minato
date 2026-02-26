@@ -2,7 +2,7 @@ use bytes::BytesMut;
 use websocket_codec::{Message, MessageCodec, Opcode};
 use tokio_util::codec::Decoder;
 
-/// WebSocket 解析錯誤
+/// WebSocket parse error
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WsParseError {
     Incomplete,
@@ -10,10 +10,10 @@ pub enum WsParseError {
     IoError(String),
 }
 
-/// WebSocket 解析結果
+/// WebSocket parse result
 pub type WsParseResult = Result<(Message, usize), WsParseError>;
 
-/// 使用 websocket-codec 解析 WebSocket frame
+/// Parse a WebSocket frame using websocket-codec
 pub fn parse_ws_frame(buffer: &[u8]) -> WsParseResult {
     let mut buf = BytesMut::from(buffer);
     let original_len = buf.len();
@@ -29,7 +29,7 @@ pub fn parse_ws_frame(buffer: &[u8]) -> WsParseResult {
     }
 }
 
-/// 將 Message 編碼為 bytes (server 發送)
+/// Encode a Message to bytes (server-side sending)
 pub fn encode_ws_frame(message: &Message) -> Vec<u8> {
     use tokio_util::codec::Encoder;
     let mut codec = MessageCodec::server();
@@ -38,17 +38,17 @@ pub fn encode_ws_frame(message: &Message) -> Vec<u8> {
     buf.to_vec()
 }
 
-/// 建立 text message
+/// Create a text message
 pub fn text_message(data: &str) -> Message {
     Message::text(data)
 }
 
-/// 建立 binary message
+/// Create a binary message
 pub fn binary_message(data: Vec<u8>) -> Message {
     Message::binary(data)
 }
 
-/// 建立 close message
+/// Create a close message
 pub fn close_message(code: Option<u16>, reason: &str) -> Message {
     match code {
         Some(c) => Message::close(Some((c, reason.to_string()))),
@@ -56,12 +56,12 @@ pub fn close_message(code: Option<u16>, reason: &str) -> Message {
     }
 }
 
-/// 建立 ping message
+/// Create a ping message
 pub fn ping_message(data: Vec<u8>) -> Message {
     Message::ping(data)
 }
 
-/// 建立 pong message
+/// Create a pong message
 pub fn pong_message(data: Vec<u8>) -> Message {
     Message::pong(data)
 }
@@ -93,7 +93,7 @@ pub fn build_upgrade_response(accept_key: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// 檢查是否為 control frame
+/// Check if the message is a control frame
 pub fn is_control_frame(message: &Message) -> bool {
     matches!(
         message.opcode(),
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn test_incomplete_frame() {
-        let frame = [0x81, 0x05, 0x48]; // 缺少 payload
+        let frame = [0x81, 0x05, 0x48]; // Missing payload
         let result = parse_ws_frame(&frame);
         assert_eq!(result, Err(WsParseError::Incomplete));
     }

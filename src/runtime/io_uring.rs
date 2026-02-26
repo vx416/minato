@@ -14,19 +14,19 @@ use std::os::unix::io::RawFd;
 // Linux implementation (io_uring available)
 // ============================================================================
 
-/// io_uring 配置
+/// io_uring configuration
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
 pub struct IoUringConfig {
-    /// submission queue 的大小（必须是 2 的幂）
+    /// Submission queue size (must be a power of 2)
     pub entries: u32,
-    /// 是否启用 SQPOLL 模式（内核轮询模式）
+    /// Whether to enable SQPOLL mode (kernel polling mode)
     pub sq_poll: bool,
-    /// SQPOLL 线程的 idle 超时时间（毫秒）
+    /// SQPOLL thread idle timeout in milliseconds
     pub sq_thread_idle: Option<u32>,
-    /// 是否启用 IOPOLL 模式（轮询 IO 完成）
+    /// Whether to enable IOPOLL mode (poll for IO completion)
     pub io_poll: bool,
-    /// 是否启用 submission queue 和 completion queue 共享同一个环形缓冲区
+    /// Custom completion queue size (if set)
     pub cq_size: Option<u32>,
 }
 
@@ -36,14 +36,14 @@ impl Default for IoUringConfig {
         Self {
             entries: 128,
             sq_poll: true,
-            sq_thread_idle: Some(2000), // 2 秒 idle timeout
+            sq_thread_idle: Some(2000), // 2 second idle timeout
             io_poll: false,
             cq_size: None,
         }
     }
 }
 
-/// io_uring 操作类型标识
+/// io_uring operation type identifier
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpType {
@@ -70,12 +70,12 @@ pub struct OpResult {
 
 #[cfg(target_os = "linux")]
 impl OpResult {
-    /// 判断操作是否成功
+    /// Check if the operation succeeded
     pub fn is_success(&self) -> bool {
         self.result_size >= 0
     }
 
-    /// 获取错误码（如果失败）
+    /// Get the error (if the operation failed)
     pub fn error(&self) -> Option<io::Error> {
         if self.result_size < 0 {
             Some(io::Error::from_raw_os_error(-self.result_size))
@@ -84,7 +84,7 @@ impl OpResult {
         }
     }
 
-    /// 获取成功的字节数
+    /// Get the number of bytes on success
     pub fn bytes(&self) -> Option<usize> {
         if self.result_size >= 0 {
             Some(self.result_size as usize)
@@ -93,17 +93,17 @@ impl OpResult {
         }
     }
 
-    /// 消费并获取数据
+    /// Consume and take ownership of the data
     pub fn take_data(self) -> Option<Vec<u8>> {
         self.data
     }
 
-    /// 获取数据的引用
+    /// Get a reference to the data
     pub fn data(&self) -> Option<&[u8]> {
         self.data.as_deref()
     }
 
-    /// 获取实际有效数据的引用（根据 result_size 截取）
+    /// Get a reference to the valid data (truncated according to result_size)
     pub fn valid_data(&self) -> Option<&[u8]> {
         if self.result_size > 0 {
             self.data.as_ref().map(|d| &d[..self.result_size as usize])
@@ -120,43 +120,43 @@ pub struct OpContext {
     pub data: Vec<u8>,
 }
 
-/// io_uring 运行时
+/// io_uring runtime
 #[cfg(target_os = "linux")]
 pub struct IoUringRuntime {
     ring: IoUring,
-    /// 使用 Slab 管理 buffer，key 作为 user_data
+    /// Slab-managed buffers; the key serves as user_data
     buffers: Slab<OpContext>,
-    /// 是否啟用 SQPOLL 模式
+    /// Whether SQPOLL mode is enabled
     sq_poll: bool,
 }
 
 #[cfg(target_os = "linux")]
 impl IoUringRuntime {
-    /// 使用默认配置创建 io_uring 实例
+    /// Create an io_uring instance with default configuration
     pub fn new() -> io::Result<Self> {
         Self::with_config(IoUringConfig::default())
     }
 
-    /// 使用指定配置创建 io_uring 实例
+    /// Create an io_uring instance with the specified configuration
     pub fn with_config(config: IoUringConfig) -> io::Result<Self> {
         let mut builder = IoUring::builder();
 
-        // 配置 SQPOLL 模式
+        // Configure SQPOLL mode
         if config.sq_poll {
             builder.setup_sqpoll(config.sq_thread_idle.unwrap_or(1000));
         }
 
-        // 配置 IOPOLL 模式
+        // Configure IOPOLL mode
         if config.io_poll {
             builder.setup_iopoll();
         }
 
-        // 配置 CQ 大小
+        // Configure CQ size
         if let Some(cq_size) = config.cq_size {
             builder.setup_cqsize(cq_size);
         }
 
-        // 构建 io_uring
+        // Build the io_uring instance
         let ring = builder.build(config.entries)?;
 
         Ok(Self {
@@ -166,12 +166,12 @@ impl IoUringRuntime {
         })
     }
 
-    /// 探测当前系统支持的 io_uring 操作
+    /// Probe the io_uring operations supported by the current system
     pub fn probe(&self) -> io::Result<Probe> {
         io::Result::Ok(Probe::new())
     }
 
-    /// 检查是否支持特定操作
+    /// Check if a specific operation is supported
     pub fn is_supported(&self, opcode: u8) -> bool {
         if let Ok(probe) = self.probe() {
             probe.is_supported(opcode)
@@ -183,7 +183,7 @@ impl IoUringRuntime {
     pub fn submit_op(&mut self, fd: RawFd, mut op: OpContext, offset: u64) -> io::Result<()> {
         if op.op_type == OpType::Read {
             let data_len = op.data.len();
-            let data_ptr = op.data.as_mut_ptr(); // 獲取底層指標
+            let data_ptr = op.data.as_mut_ptr(); // Get the underlying pointer
             let user_data = self.buffers.insert(op) as u64;
             let read_op = opcode::Read::new(types::Fd(fd), data_ptr, data_len as u32)
                 .offset(offset)
@@ -197,7 +197,7 @@ impl IoUringRuntime {
             }
         } else if op.op_type == OpType::Write {
             let data_len = op.data.len();
-            let data_ptr = op.data.as_mut_ptr(); // 獲取底層指標
+            let data_ptr = op.data.as_mut_ptr(); // Get the underlying pointer
             let user_data = self.buffers.insert(op) as u64;
 
             let write_op = opcode::Write::new(types::Fd(fd), data_ptr, data_len as u32)
@@ -220,7 +220,7 @@ impl IoUringRuntime {
         Ok(())
     }
 
-    /// 提交一个 close 操作到 SQ（不需要 buffer）
+    /// Submit a close operation to the SQ (no buffer needed)
     pub fn submit_close(&mut self, fd: RawFd) -> io::Result<u64> {
         static CLOSE_ID: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(u64::MAX - 1000000);
@@ -240,7 +240,7 @@ impl IoUringRuntime {
         Ok(user_data)
     }
 
-    /// 提交一个 accept 操作到 SQ（忽略对端地址信息）
+    /// Submit an accept operation to the SQ (ignoring peer address info)
     pub fn submit_accept(&mut self, fd: RawFd) -> io::Result<u64> {
         let op_ctx = OpContext {
             conn_id: -1,
@@ -264,7 +264,7 @@ impl IoUringRuntime {
         Ok(user_data)
     }
 
-    /// 提交一个超时操作到 SQ（不需要 buffer）
+    /// Submit a timeout operation to the SQ (no buffer needed)
     pub fn submit_timeout(&mut self, duration_ns: u64) -> io::Result<u64> {
         static TIMEOUT_ID: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(u64::MAX - 2000000);
@@ -288,24 +288,24 @@ impl IoUringRuntime {
         Ok(user_data)
     }
 
-    /// 提交 SQ 中的所有操作到内核
-    /// 返回成功提交的操作数量
+    /// Submit all pending operations in the SQ to the kernel.
+    /// Returns the number of successfully submitted operations.
     ///
-    /// 注意：在 SQPOLL 模式下，kernel thread 會自動輪詢 SQ，
-    /// 但如果 kernel thread 進入睡眠，需要喚醒它
+    /// Note: In SQPOLL mode, the kernel thread automatically polls the SQ,
+    /// but if the kernel thread enters sleep, it needs to be woken up.
     pub fn submit(&mut self) -> io::Result<usize> {
         if self.sq_poll {
-            // SQPOLL 模式：檢查是否需要喚醒 kernel thread
-            // 同步 SQ tail，讓 kernel thread 看到新的 entries
+            // SQPOLL mode: check if the kernel thread needs to be woken up.
+            // Sync the SQ tail so the kernel thread can see new entries.
             self.ring.submission().sync();
 
-            // 檢查 SQPOLL thread 是否需要喚醒
+            // Check if the SQPOLL thread needs waking up
             if self.ring.submission().need_wakeup() {
-                // Kernel thread 進入睡眠，需要透過 enter 喚醒
+                // Kernel thread is sleeping; wake it via enter
                 self.ring.submit()
             } else {
-                // Kernel thread 還在運行，不需要額外操作
-                // 返回 pending 的數量作為參考
+                // Kernel thread is still running; no extra action needed.
+                // Return the pending count as a reference.
                 Ok(self.ring.submission().len())
             }
         } else {
@@ -313,18 +313,18 @@ impl IoUringRuntime {
         }
     }
 
-    /// 提交并等待至少一个完成事件
+    /// Submit and wait for at least one completion event.
     ///
-    /// 注意：在 SQPOLL 模式下，此方法仍然有效，會等待 CQ 有完成事件
+    /// Note: In SQPOLL mode, this method still works and waits for CQ completion events.
     pub fn submit_and_wait(&mut self, min_complete: usize) -> io::Result<usize> {
         self.ring.submit_and_wait(min_complete)
     }
 
-    /// 从 CQ 中获取所有可用的完成事件（非阻塞）
+    /// Get all available completion events from the CQ (non-blocking)
     pub fn peek_completions(&mut self) -> Vec<OpResult> {
         let mut results = Vec::new();
 
-        // 先收集所有 cqe 資訊，避免借用衝突
+        // Collect all CQE info first to avoid borrow conflicts
         let cqes: Vec<_> = self
             .ring
             .completion()
@@ -333,7 +333,7 @@ impl IoUringRuntime {
 
         for (user_data, result, flags) in cqes {
             if self.buffers.contains(user_data as usize) {
-                // 使用 remove 取得所有權並釋放 buffer
+                // Use remove to take ownership and release the buffer
                 let op_ctx = self.buffers.remove(user_data as usize);
                 results.push(OpResult {
                     conn_id: Some(op_ctx.conn_id),
@@ -344,7 +344,7 @@ impl IoUringRuntime {
                     op_type: op_ctx.op_type,
                 });
             } else {
-                // 沒有對應 buffer 的完成事件（如 close、timeout）
+                // Completion event without a corresponding buffer (e.g., close, timeout)
                 results.push(OpResult {
                     conn_id: None,
                     user_data,
@@ -359,42 +359,42 @@ impl IoUringRuntime {
         results
     }
 
-    /// 等待并获取至少 min_complete 个完成事件（阻塞）
+    /// Wait for and get at least min_complete completion events (blocking)
     pub fn wait_completions(&mut self, min_complete: usize) -> io::Result<Vec<OpResult>> {
-        // 先提交所有挂起的操作
+        // First submit all pending operations
         self.submit_and_wait(min_complete)?;
 
-        // 收集完成事件
+        // Collect completion events
         Ok(self.peek_completions())
     }
 
-    /// 获取当前 SQ 中等待提交的操作数量
+    /// Get the number of pending operations in the SQ
     pub fn sq_pending(&mut self) -> usize {
         self.ring.submission().len()
     }
 
-    /// 获取当前 SQ 的容量
+    /// Get the capacity of the SQ
     pub fn sq_capacity(&mut self) -> usize {
         self.ring.submission().capacity()
     }
 
-    /// 获取当前 CQ 中可用的完成事件数量
+    /// Get the number of available completion events in the CQ
     pub fn cq_ready(&mut self) -> usize {
         self.ring.completion().len()
     }
 
-    /// 检查 SQ 是否已满
+    /// Check if the SQ is full
     pub fn sq_is_full(&mut self) -> bool {
         self.ring.submission().is_full()
     }
 
-    /// 檢查是否啟用了 SQPOLL 模式
+    /// Check if SQPOLL mode is enabled
     pub fn is_sq_poll(&self) -> bool {
         self.sq_poll
     }
 
-    /// 同步 SQ，確保 kernel 可以看到新提交的 entries
-    /// 在 SQPOLL 模式下特別重要
+    /// Sync the SQ to ensure the kernel can see newly submitted entries.
+    /// Especially important in SQPOLL mode.
     pub fn sync_sq(&mut self) {
         self.ring.submission().sync();
     }
@@ -405,7 +405,7 @@ impl IoUringRuntime {
 // ============================================================================
 
 #[cfg(not(target_os = "linux"))]
-/// io_uring 配置（占位符实现）
+/// io_uring configuration (placeholder implementation)
 #[derive(Debug, Clone)]
 pub struct IoUringConfig {
     pub entries: u32,
@@ -536,12 +536,12 @@ mod tests {
     fn test_read() {
         let mut runtime = IoUringRuntime::new().unwrap();
 
-        // 创建临时文件
+        // Create a temporary file
         let mut file = File::create("/tmp/io_uring_test.txt").unwrap();
         file.write_all(b"Hello, io_uring!").unwrap();
         drop(file);
 
-        // 打开文件进行读取
+        // Open the file for reading
         let file = File::open("/tmp/io_uring_test.txt").unwrap();
         let fd = file.as_raw_fd();
 
@@ -550,23 +550,23 @@ mod tests {
             op_type: OpType::Read,
             data: vec![0u8; 128],
         };
-        // 提交读操作（内部会分配 buffer）
+        // Submit read operation (buffer allocated internally)
         let _user_data = runtime.submit_op(fd, op_ctx, 0).unwrap();
 
-        // 提交操作
+        // Submit operations
         runtime.submit().unwrap();
 
-        // 等待完成
+        // Wait for completion
         let completions = runtime.wait_completions(1).unwrap();
         assert_eq!(completions.len(), 1);
         assert!(completions[0].is_success());
         assert_eq!(completions[0].conn_id, Some(1));
 
-        // 数据已经在 completion 中了，使用 result 获取实际读取的字节数
+        // Data is in the completion; use result to get the actual bytes read
         let data = &completions[0].valid_data().unwrap();
         assert_eq!(data, b"Hello, io_uring!");
 
-        // 清理
+        // Cleanup
         std::fs::remove_file("/tmp/io_uring_test.txt").unwrap();
     }
 
@@ -574,14 +574,14 @@ mod tests {
     fn test_multiple_read() {
         let mut runtime = IoUringRuntime::new().unwrap();
 
-        // 创建多个测试文件
+        // Create multiple test files
         for i in 1..=3 {
             let filename = format!("/tmp/io_uring_test_{}.txt", i);
             let mut file = File::create(&filename).unwrap();
             file.write_all(format!("Content {}", i).as_bytes()).unwrap();
         }
 
-        // 打开所有文件并保持它们在整个操作期间有效
+        // Open all files and keep them alive for the duration of the operations
         let files: Vec<_> = (1..=3)
             .map(|i| {
                 let filename = format!("/tmp/io_uring_test_{}.txt", i);
@@ -589,7 +589,7 @@ mod tests {
             })
             .collect();
 
-        // 提交多个读操作
+        // Submit multiple read operations
         for (i, file) in files.iter().enumerate() {
             let fd = file.as_raw_fd();
             println!("Submitting read for fd: {}", fd);
@@ -603,14 +603,14 @@ mod tests {
             runtime.submit_op(fd, op_ctx, 0).unwrap();
         }
 
-        // 提交所有操作
+        // Submit all operations
         runtime.submit().unwrap();
 
-        // 等待所有完成
+        // Wait for all completions
         let completions = runtime.wait_completions(3).unwrap();
         assert_eq!(completions.len(), 3);
 
-        // 处理每个完成事件
+        // Process each completion event
         for completion in completions {
             assert!(
                 completion.is_success(),
@@ -625,7 +625,7 @@ mod tests {
             assert!(completion.data().is_some());
         }
 
-        // 清理
+        // Cleanup
         for i in 1..=3 {
             std::fs::remove_file(&format!("/tmp/io_uring_test_{}.txt", i)).unwrap();
         }
@@ -635,7 +635,7 @@ mod tests {
     fn test_write() {
         let mut runtime = IoUringRuntime::new().unwrap();
 
-        // 提交写操作
+        // Submit write operation
         let file = File::create("/tmp/io_uring_write_test.txt").unwrap();
         let fd = file.as_raw_fd();
 
@@ -647,24 +647,24 @@ mod tests {
         };
         runtime.submit_op(fd, op_ctx, 0).unwrap();
 
-        // 提交操作
+        // Submit operations
         runtime.submit().unwrap();
 
-        // 等待完成
+        // Wait for completion
         let completions = runtime.wait_completions(1).unwrap();
         assert!(completions[0].is_success());
         assert_eq!(completions[0].conn_id, Some(1));
         assert!(completions[0].result_size > 0);
-        let valid_data = completions[0].valid_data().unwrap(); // 写操作不返回数据
+        let valid_data = completions[0].valid_data().unwrap(); // Write returns the written data
         assert_eq!(valid_data, b"Hello from io_uring write!");
 
         drop(file);
 
-        // 验证写入的内容
+        // Verify the written content
         let content = std::fs::read_to_string("/tmp/io_uring_write_test.txt").unwrap();
         assert_eq!(content, "Hello from io_uring write!");
 
-        // 清理
+        // Cleanup
         std::fs::remove_file("/tmp/io_uring_write_test.txt").unwrap();
     }
 
@@ -673,7 +673,7 @@ mod tests {
     fn test_probe_support() {
         let runtime = IoUringRuntime::new().unwrap();
 
-        // 测试常见操作的支持情况
+        // Test support for common operations
         println!(
             "Read supported: {}",
             runtime.is_supported(opcode::Read::CODE)
@@ -696,19 +696,19 @@ mod tests {
         assert_eq!(runtime.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
 
-    /// 測試 SQPOLL 模式
-    /// 注意：需要 root 權限或 CAP_SYS_NICE capability 才能運行
+    /// Test SQPOLL mode.
+    /// Note: Requires root privileges or CAP_SYS_NICE capability to run.
     #[test]
     fn test_sqpoll_mode() {
         let config = IoUringConfig {
             entries: 128,
             sq_poll: true,
-            sq_thread_idle: Some(2000), // 2 秒 idle timeout
+            sq_thread_idle: Some(2000), // 2 second idle timeout
             io_poll: false,
             cq_size: None,
         };
 
-        // SQPOLL 模式可能因權限不足而失敗
+        // SQPOLL mode may fail due to insufficient permissions
         let runtime = IoUringRuntime::with_config(config);
 
         match runtime {
@@ -716,12 +716,12 @@ mod tests {
                 assert!(rt.is_sq_poll());
                 println!("SQPOLL mode enabled successfully");
 
-                // 創建測試文件
+                // Create test file
                 let mut file = File::create("/tmp/io_uring_sqpoll_test.txt").unwrap();
                 file.write_all(b"SQPOLL test content").unwrap();
                 drop(file);
 
-                // 打開文件進行讀取
+                // Open the file for reading
                 let file = File::open("/tmp/io_uring_sqpoll_test.txt").unwrap();
                 let fd = file.as_raw_fd();
 
@@ -731,17 +731,17 @@ mod tests {
                     data: vec![0u8; 128],
                 };
 
-                // 提交讀操作
+                // Submit read operation
                 rt.submit_op(fd, op_ctx, 0).unwrap();
 
-                // 在 SQPOLL 模式下提交
+                // Submit in SQPOLL mode
                 let submitted = rt.submit().unwrap();
                 println!("Submitted/pending: {}", submitted);
 
-                // 等待完成 - 可能需要多次嘗試因為 SQPOLL 是異步的
+                // Wait for completion - may need multiple retries because SQPOLL is async
                 let mut retries = 0;
                 let completions = loop {
-                    // 先嘗試 peek
+                    // Try peek first
                     let comps = rt.peek_completions();
                     if !comps.is_empty() {
                         break comps;
@@ -749,7 +749,7 @@ mod tests {
 
                     retries += 1;
                     if retries > 100 {
-                        // 嘗試使用 submit_and_wait
+                        // Try using submit_and_wait
                         let comps = rt.wait_completions(1).unwrap();
                         break comps;
                     }
@@ -775,11 +775,11 @@ mod tests {
                 let data = completions[0].valid_data().unwrap();
                 assert_eq!(data, b"SQPOLL test content");
 
-                // 清理
+                // Cleanup
                 std::fs::remove_file("/tmp/io_uring_sqpoll_test.txt").unwrap();
             }
             Err(e) => {
-                // SQPOLL 模式需要特殊權限，如果失敗則跳過測試
+                // SQPOLL mode requires special permissions; skip test if it fails
                 println!("SQPOLL mode not available (likely permission issue): {}", e);
                 println!("To enable SQPOLL, run as root or: sudo setcap cap_sys_nice+ep <binary>");
             }
