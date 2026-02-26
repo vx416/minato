@@ -1,5 +1,6 @@
 fn main() {
-    println!("Starting minato server...");
+    tracing_subscriber::fmt::init();
+    tracing::info!("Starting minato server...");
 
     #[cfg(target_os = "linux")]
     {
@@ -16,7 +17,7 @@ fn main() {
             .insert("GET", "/ws", |conn_id, req| {
                 if let Some(upgrade) = req.header("upgrade") {
                     if upgrade.eq_ignore_ascii_case("websocket") {
-                        println!("Conn {}: upgrading to WebSocket", conn_id);
+                        tracing::info!(conn_id, "upgrading to WebSocket");
                         return HttpAction::UpgradeWebSocket;
                     }
                 }
@@ -38,7 +39,6 @@ fn main() {
                 )
             });
 
-        /// Echo WebSocket handler: stores senders and echoes back every message.
         struct EchoWsHandler {
             senders: Mutex<HashMap<usize, Box<dyn WsSender>>>,
         }
@@ -54,16 +54,12 @@ fn main() {
         impl WsHandler for EchoWsHandler {
             fn on_open(&self, sender: Box<dyn WsSender>) {
                 let conn_id = sender.conn_id();
-                println!("WebSocket conn {} opened", conn_id);
+                tracing::info!(conn_id, "WebSocket opened");
                 self.senders.lock().unwrap().insert(conn_id, sender);
             }
 
             fn on_message(&self, conn_id: usize, message: &Message) {
-                println!(
-                    "WebSocket conn {}: received ({} bytes), echoing back",
-                    conn_id,
-                    message.data().len()
-                );
+                tracing::debug!(conn_id, bytes = message.data().len(), "WebSocket message received, echoing back");
                 let senders = self.senders.lock().unwrap();
                 if let Some(sender) = senders.get(&conn_id) {
                     let echo = text_message(
@@ -74,7 +70,7 @@ fn main() {
             }
 
             fn on_close(&self, conn_id: usize) {
-                println!("WebSocket conn {} closed", conn_id);
+                tracing::info!(conn_id, "WebSocket closed");
                 self.senders.lock().unwrap().remove(&conn_id);
             }
         }
@@ -86,12 +82,12 @@ fn main() {
         };
 
         if let Err(e) = start(config, router, EchoWsHandler::new()) {
-            eprintln!("Server error: {}", e);
+            tracing::error!(error = %e, "Server error");
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        eprintln!("This server requires Linux (io_uring)");
+        tracing::error!("This server requires Linux (io_uring)");
     }
 }

@@ -379,7 +379,7 @@ pub fn parse_headers_to_map(buffer: &[u8]) -> Option<(HashMap<String, String>, u
 
     match req.parse(buffer) {
         Ok(Status::Complete(len)) => {
-            println!("Parsed {} headers", req.headers.len());
+            tracing::debug!(count = req.headers.len(), "Parsed headers");
             let map: HashMap<String, String> = req
                 .headers
                 .iter()
@@ -393,7 +393,7 @@ pub fn parse_headers_to_map(buffer: &[u8]) -> Option<(HashMap<String, String>, u
             Some((map, len))
         }
         _ => {
-            println!("Failed to parse HTTP headers");
+            tracing::debug!("Failed to parse HTTP headers");
             None
         }
     }
