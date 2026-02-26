@@ -14,11 +14,30 @@
 // Run with:
 //   cargo run --example http_ws_server
 //
-// Test with:
-//   curl http://127.0.0.1:8080/health
-//   curl http://127.0.0.1:8080/users/42
-//   curl -X POST -d 'hello' http://127.0.0.1:8080/api/echo
+// Test HTTP endpoints:
+//
+//   # Health check
+//   curl -i http://127.0.0.1:8080/health
+//   # => HTTP/1.1 200 OK
+//   # => ok
+//
+//   # User lookup with path parameter
+//   curl -i http://127.0.0.1:8080/users/42
+//   # => HTTP/1.1 200 OK
+//   # => {"id":"42","name":"User 42"}
+//
+//   # Echo endpoint (returns request body as-is)
+//   curl -i -X POST -H 'Content-Type: text/plain' -d 'hello world' http://127.0.0.1:8080/api/echo
+//   # => HTTP/1.1 200 OK
+//   # => hello world
+//
+//   # 404 for unknown routes
+//   curl -i http://127.0.0.1:8080/unknown
+//   # => HTTP/1.1 404 Not Found
+//
+// Test WebSocket (requires websocat or wscat):
 //   websocat ws://127.0.0.1:8080/ws
+//   wscat -c ws://127.0.0.1:8080/ws
 
 fn main() {
     // Initialize tracing subscriber for structured logging
