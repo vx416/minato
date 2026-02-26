@@ -167,14 +167,14 @@ impl<T> RingBuffer<T> {
         }
 
         if count > 0 {
-            // Check if writers might be blocked before advancing read_head.
-            let may_have_waiters =
-                wsn.wrapping_sub(rsn) >= self.concurrent_window;
-
             // Single atomic store to advance read frontier.
             self.read_head.store(rsn + count, Ordering::Release);
 
-            if may_have_waiters {
+            // Re-load write_head (not the stale wsn snapshot) to check if
+            // writers arrived during the batch and are now blocked on futex.
+            // Writers that saw the old read_head may have hit back-pressure.
+            let current_wsn = self.write_head.load(Ordering::Acquire);
+            if current_wsn.wrapping_sub(rsn) >= self.concurrent_window {
                 wake_on_read_head(&self.read_head);
             }
         }

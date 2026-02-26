@@ -7,7 +7,7 @@ fn main() {
     {
         use minato::adapter::matchit_router::MatchitHttpAdapter;
         use minato::net::handler::{HttpAction, WsHandler, WsSender};
-        use minato::net::server::{start, ServerConfig};
+        use minato::net::server::{ServerConfig, start};
         use minato::protocol::http::HttpResponse;
         use minato::protocol::ws::text_message;
         use std::collections::HashMap;
@@ -29,15 +29,10 @@ fn main() {
             })
             .insert("GET", "/users/{id}", |_, req| {
                 let id = req.params.get("id").unwrap();
-                HttpAction::Response(
-                    HttpResponse::ok(req)
-                        .json(&format!(r#"{{"id":"{}"}}"#, id)),
-                )
+                HttpAction::Response(HttpResponse::ok(req).json(&format!(r#"{{"id":"{}"}}"#, id)))
             })
             .insert("POST", "/api/echo", |_, req| {
-                HttpAction::Response(
-                    HttpResponse::ok(req).body(req.body.clone()),
-                )
+                HttpAction::Response(HttpResponse::ok(req).body(req.body.clone()))
             });
 
         struct EchoWsHandler {
@@ -60,12 +55,14 @@ fn main() {
             }
 
             fn on_message(&self, conn_id: usize, message: &Message) {
-                tracing::debug!(conn_id, bytes = message.data().len(), "WebSocket message received, echoing back");
+                tracing::debug!(
+                    conn_id,
+                    bytes = message.data().len(),
+                    "WebSocket message received, echoing back"
+                );
                 let senders = self.senders.lock().unwrap();
                 if let Some(sender) = senders.get(&conn_id) {
-                    let echo = text_message(
-                        &String::from_utf8_lossy(message.data()),
-                    );
+                    let echo = text_message(&String::from_utf8_lossy(message.data()));
                     sender.send(&echo);
                 }
             }
@@ -82,7 +79,9 @@ fn main() {
             ..Default::default()
         };
 
-        if let Err(e) = start(config, router, EchoWsHandler::new()) {
+        let pending_writes: std::sync::Arc<dyn minato::queue::MpscQueue<(usize, Vec<u8>)>> =
+            std::sync::Arc::new(minato::queue::RingBuffer::new(4096, 256));
+        if let Err(e) = start(config, router, EchoWsHandler::new(), pending_writes) {
             tracing::error!(error = %e, "Server error");
         }
     }

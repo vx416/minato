@@ -36,5 +36,9 @@ name = "http_ws_server"
 required-features = ["tracing-subscriber"]
 
 [[bench]]
-name = "ws_pingpong"
+name = "ws_bench"
+harness = false
+
+[[bench]]
+name = "ring_buffer"
 harness = false

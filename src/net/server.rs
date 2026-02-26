@@ -122,7 +122,12 @@ pub fn create_listeners(config: &ServerConfig) -> io::Result<Vec<TcpListener>> {
 /// Create listeners, spawn threads, each running a ConnManager with the handlers.
 /// Blocks until all threads complete (i.e., the server shuts down).
 #[cfg(target_os = "linux")]
-pub fn start<H, W>(config: ServerConfig, http_handler: H, ws_handler: W) -> io::Result<()>
+pub fn start<H, W>(
+    config: ServerConfig,
+    http_handler: H,
+    ws_handler: W,
+    pending_writes: super::conn_manager::PendingWrites,
+) -> io::Result<()>
 where
     H: HttpHandler + 'static,
     W: WsHandler + 'static,
@@ -142,10 +147,11 @@ where
         let io_uring_config = config.io_uring_config.clone();
         let http_h = Arc::clone(&http_handler);
         let ws_h = Arc::clone(&ws_handler);
+        let pw = Arc::clone(&pending_writes);
 
         let handle = thread::spawn(move || {
             tracing::info!(thread_id, "Starting ConnManager");
-            let mut conn_manager = ConnManager::new(io_uring_config, listener)
+            let mut conn_manager = ConnManager::new(io_uring_config, listener, pw)
                 .expect(&format!("Thread {} failed to create ConnManager", thread_id));
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());
         });
