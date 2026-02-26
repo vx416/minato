@@ -393,22 +393,174 @@ impl ConnManager {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use crate::protocol::http::{HttpRequest, HttpResponse};
+    use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::AtomicUsize;
     use std::thread;
     use std::time::Duration;
 
-    // implementation: refactor-net-module_task_5 — ConnManager integration tests
+    /// Simple HttpHandler for testing: returns 200 OK, or upgrades on /ws
+    struct TestHttpHandler;
+
+    impl HttpHandler for TestHttpHandler {
+        fn on_request(&self, _conn_id: usize, request: &HttpRequest) -> HttpAction {
+            if let Some(upgrade) = request.header("upgrade") {
+                if upgrade.eq_ignore_ascii_case("websocket") {
+                    return HttpAction::UpgradeWebSocket;
+                }
+            }
+            let response = HttpResponse::ok(request).text("OK");
+            HttpAction::Response(response)
+        }
+    }
+
+    /// Simple WsHandler for testing: tracks open/close/message counts
+    struct TestWsHandler {
+        open_count: AtomicUsize,
+        message_count: AtomicUsize,
+        close_count: AtomicUsize,
+    }
+
+    impl TestWsHandler {
+        fn new() -> Self {
+            Self {
+                open_count: AtomicUsize::new(0),
+                message_count: AtomicUsize::new(0),
+                close_count: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl WsHandler for TestWsHandler {
+        fn on_open(&self, _sender: Box<dyn WsSender>) {
+            self.open_count
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn on_message(&self, _conn_id: usize, _message: &Message) {
+            self.message_count
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn on_close(&self, _conn_id: usize) {
+            self.close_count
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn test_conn_manager_http_request() {
-        // implementation: refactor-net-module_task_5
-        todo!("test ConnManager with HTTP request")
+        let listener =
+            TcpListener::bind("127.0.0.1:0").expect("Failed to bind");
+        let addr = listener.local_addr().unwrap();
+
+        let config = IoUringConfig {
+            sq_poll: false,
+            ..IoUringConfig::default()
+        };
+        let mut manager =
+            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+
+        let http_handler = TestHttpHandler;
+        let ws_handler = TestWsHandler::new();
+
+        // Run manager in a thread
+        let shutdown = Arc::clone(&manager.shutdown);
+        let manager_thread = thread::spawn(move || {
+            manager.run(&http_handler, &ws_handler);
+        });
+
+        // Give the manager time to start
+        thread::sleep(Duration::from_millis(100));
+
+        // Connect and send HTTP request
+        let mut client = TcpStream::connect(addr).expect("Failed to connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+
+        let request = "GET /test HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+        client.write_all(request.as_bytes()).unwrap();
+
+        // Read response
+        let mut response = vec![0u8; 4096];
+        let n = client.read(&mut response).unwrap();
+        let response_str = String::from_utf8_lossy(&response[..n]);
+
+        assert!(
+            response_str.contains("200 OK"),
+            "Expected 200 OK in response: {}",
+            response_str
+        );
+        assert!(
+            response_str.contains("OK"),
+            "Expected body 'OK' in response: {}",
+            response_str
+        );
+
+        // Shutdown
+        drop(client);
+        shutdown.store(true, Ordering::SeqCst);
+        // The thread will exit on next wait_completions timeout/error
     }
 
     #[test]
     fn test_conn_manager_ws_upgrade() {
-        // implementation: refactor-net-module_task_5
-        todo!("test ConnManager with WebSocket upgrade")
+        let listener =
+            TcpListener::bind("127.0.0.1:0").expect("Failed to bind");
+        let addr = listener.local_addr().unwrap();
+
+        let config = IoUringConfig {
+            sq_poll: false,
+            ..IoUringConfig::default()
+        };
+        let mut manager =
+            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+
+        let http_handler = TestHttpHandler;
+        let ws_handler = TestWsHandler::new();
+
+        let shutdown = Arc::clone(&manager.shutdown);
+        let manager_thread = thread::spawn(move || {
+            manager.run(&http_handler, &ws_handler);
+        });
+
+        thread::sleep(Duration::from_millis(100));
+
+        let mut client = TcpStream::connect(addr).expect("Failed to connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+
+        // Send WebSocket upgrade request
+        let request = "GET /ws HTTP/1.1\r\n\
+                       Host: localhost\r\n\
+                       Upgrade: websocket\r\n\
+                       Connection: Upgrade\r\n\
+                       Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                       Sec-WebSocket-Version: 13\r\n\
+                       Content-Length: 0\r\n\r\n";
+        client.write_all(request.as_bytes()).unwrap();
+
+        // Read 101 response
+        let mut response = vec![0u8; 4096];
+        let n = client.read(&mut response).unwrap();
+        let response_str = String::from_utf8_lossy(&response[..n]);
+
+        assert!(
+            response_str.contains("101 Switching Protocols"),
+            "Expected 101 in response: {}",
+            response_str
+        );
+        assert!(
+            response_str.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            "Expected correct accept key in response: {}",
+            response_str
+        );
+
+        // Shutdown
+        drop(client);
+        shutdown.store(true, Ordering::SeqCst);
     }
 }

@@ -11,7 +11,7 @@ httparse = "1.9"
 websocket-codec = "0.5"
 bytes = "1"
 tokio-util = { version = "0.7", features = ["codec"] }
-sha1 = "0.10"
+sha1_smol = "1.0"
 base64 = "0.22"
 
 [target.'cfg(target_os = "linux")'.dependencies]

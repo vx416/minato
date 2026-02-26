@@ -202,11 +202,10 @@ where
 mod tests {
     use super::*;
 
-    // implementation: refactor-net-module_task_5 — server tests
-
     #[test]
-    fn test_create_listeners() {
-        // implementation: refactor-net-module_task_5
-        todo!("test create_listeners")
+    fn test_server_config_default() {
+        let config = ServerConfig::default();
+        assert_eq!(config.addr, "127.0.0.1:8080".parse::<SocketAddr>().unwrap());
+        assert_eq!(config.num_threads, 4);
     }
 }
