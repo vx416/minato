@@ -1,8 +1,6 @@
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::Arc;
-use std::thread;
 use crate::protocol::http::{HttpRequest, HttpResponse};
 use crate::runtime::io_uring::IoUringConfig;
 use websocket_codec::Message;
@@ -165,6 +163,8 @@ where
     W: WsHandler + 'static,
 {
     use super::conn_manager::ConnManager;
+    use std::sync::Arc;
+    use std::thread;
 
     let listeners = create_listeners(&config)?;
     let http_handler = Arc::new(http_handler);

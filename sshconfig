@@ -5,7 +5,7 @@ Host my-ubuntu-vm
   UserKnownHostsFile /dev/null
   StrictHostKeyChecking no
   PasswordAuthentication no
-  IdentityFile /Users/mingyouxu/projects/minato/.vagrant/machines/my-ubuntu-vm/qemu/private_key
+  IdentityFile /Users/mingyouxu/projects/minato/.claude/worktrees/refactor-net-module/.vagrant/machines/my-ubuntu-vm/qemu/private_key
   IdentitiesOnly yes
   LogLevel FATAL
   PubkeyAcceptedKeyTypes +ssh-rsa

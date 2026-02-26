@@ -9,25 +9,21 @@ use crate::runtime::io_uring::{IoUringConfig, IoUringRuntime, OpContext, OpType}
 #[cfg(target_os = "linux")]
 use slab::Slab;
 #[cfg(target_os = "linux")]
-use std::cell::RefCell;
-#[cfg(target_os = "linux")]
 use std::collections::HashSet;
 #[cfg(target_os = "linux")]
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
-use std::rc::Rc;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "linux")]
 use websocket_codec::Message;
 
 /// Shared pending-writes queue type: (conn_id, data_bytes)
 #[cfg(target_os = "linux")]
-pub type PendingWrites = Rc<RefCell<Vec<(usize, Vec<u8>)>>>;
+pub type PendingWrites = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
 
 /// WsSender implementation that encodes WS frames and pushes to the shared queue
 #[cfg(target_os = "linux")]
@@ -40,14 +36,14 @@ pub struct WsSenderImpl {
 impl WsSender for WsSenderImpl {
     fn send(&self, message: &Message) {
         let encoded = encode_ws_frame(message);
-        self.pending_writes.borrow_mut().push((self.id, encoded));
+        self.pending_writes.lock().unwrap().push((self.id, encoded));
     }
 
     fn close(&self) {
         use crate::protocol::ws::close_message;
         let close = close_message(Some(1000), "");
         let encoded = encode_ws_frame(&close);
-        self.pending_writes.borrow_mut().push((self.id, encoded));
+        self.pending_writes.lock().unwrap().push((self.id, encoded));
     }
 
     fn conn_id(&self) -> usize {
@@ -78,7 +74,7 @@ impl ConnManager {
             io_uring_runtime,
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
-            pending_writes: Rc::new(RefCell::new(Vec::new())),
+            pending_writes: Arc::new(Mutex::new(Vec::new())),
             upgrade_pending: HashSet::new(),
         })
     }
@@ -198,7 +194,7 @@ impl ConnManager {
                             // Create WsSender and call on_open
                             let sender = Box::new(WsSenderImpl {
                                 id: conn_id,
-                                pending_writes: Rc::clone(&self.pending_writes),
+                                pending_writes: Arc::clone(&self.pending_writes),
                             });
                             ws_handler.on_open(sender);
 
@@ -358,7 +354,7 @@ impl ConnManager {
     /// Drain the shared pending-writes queue and submit all writes to io_uring
     fn drain_pending_writes(&mut self) {
         let writes: Vec<(usize, Vec<u8>)> =
-            self.pending_writes.borrow_mut().drain(..).collect();
+            self.pending_writes.lock().unwrap().drain(..).collect();
 
         for (conn_id, data) in writes {
             if self.connections.contains(conn_id) {

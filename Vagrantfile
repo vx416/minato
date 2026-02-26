@@ -49,8 +49,8 @@ Vagrant.configure("2") do |config|
         sudo tar -C /usr/local -xzf go${GO_VERSION}.linux-arm64.tar.gz
         rm go${GO_VERSION}.linux-arm64.tar.gz
 
-        sudo curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-        sudo source $HOME/.cargo/env
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        source $HOME/.cargo/env
 
         echo 'export PATH=$PATH:/usr/local/go/bin' >> /home/vagrant/.bashrc
         echo 'export GOPATH=$HOME/go' >> /home/vagrant/.bashrc
