@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use super::conn::{Connection, ConnectionAction, ConnectionState};
 #[cfg(target_os = "linux")]
-use super::server::{HttpAction, HttpHandler, WsHandler, WsSender};
+use super::handler::{HttpAction, HttpHandler, WsHandler, WsSender};
 #[cfg(target_os = "linux")]
 use crate::protocol::ws::encode_ws_frame;
 #[cfg(target_os = "linux")]
@@ -91,13 +91,13 @@ impl ConnManager {
         // (enables shutdown checks and pending-writes drain when idle)
         let _ = self.io_uring_runtime.submit_timeout(50_000_000); // 50 second
 
-        println!("ConnManager event loop started");
+        tracing::info!("ConnManager event loop started");
 
         while !self.shutdown.load(Ordering::SeqCst) {
             let completions = match self.io_uring_runtime.wait_completions(1) {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("wait_completions error: {}", e);
+                    tracing::error!(error = %e, "wait_completions error");
                     continue;
                 }
             };
@@ -106,7 +106,7 @@ impl ConnManager {
                 match completion.op_type {
                     OpType::Accept => {
                         if !completion.is_success() {
-                            eprintln!("Accept failed: {:?}", completion.error());
+                            tracing::error!(error = ?completion.error(), "Accept failed");
                             continue;
                         }
 
@@ -115,11 +115,11 @@ impl ConnManager {
                         match Connection::new_from_fd(new_fd) {
                             Ok(conn) => {
                                 if let Err(e) = self.add_connection(conn) {
-                                    eprintln!("Failed to add connection: {}", e);
+                                    tracing::error!(error = %e, "Failed to add connection");
                                 }
                             }
                             Err(e) => {
-                                eprintln!("Failed to create connection from fd: {}", e);
+                                tracing::error!(error = %e, "Failed to create connection from fd");
                             }
                         }
 
@@ -127,7 +127,7 @@ impl ConnManager {
                         if let Err(e) =
                             self.io_uring_runtime.submit_accept(listener_fd)
                         {
-                            eprintln!("Failed to re-submit accept: {}", e);
+                            tracing::error!(error = %e, "Failed to re-submit accept");
                         }
                     }
 
@@ -207,10 +207,7 @@ impl ConnManager {
                         // Submit next read
                         if self.connections.contains(conn_id) {
                             if let Err(e) = self.submit_read(conn_id, 8192) {
-                                eprintln!(
-                                    "Failed to submit read after write for conn {}: {}",
-                                    conn_id, e
-                                );
+                                tracing::error!(conn_id, error = %e, "Failed to submit read after write");
                             }
                         }
                     }
@@ -241,10 +238,7 @@ impl ConnManager {
             match action {
                 ConnectionAction::NeedMoreData(size) => {
                     if let Err(e) = self.submit_read(conn_id, size) {
-                        eprintln!(
-                            "Failed to submit read for conn {}: {}",
-                            conn_id, e
-                        );
+                        tracing::error!(conn_id, error = %e, "Failed to submit read");
                     }
                 }
 
@@ -256,10 +250,7 @@ impl ConnManager {
                         HttpAction::Response(response) => {
                             let bytes = response.to_bytes();
                             if let Err(e) = self.submit_write(conn_id, bytes) {
-                                eprintln!(
-                                    "Failed to submit HTTP response write for conn {}: {}",
-                                    conn_id, e
-                                );
+                                tracing::error!(conn_id, error = %e, "Failed to submit HTTP response write");
                             }
                             // Reset to awaiting for keep-alive
                             self.connections[conn_id].reset_to_awaiting();
@@ -274,16 +265,10 @@ impl ConnManager {
                                 if let Err(e) =
                                     self.submit_write(conn_id, response_bytes)
                                 {
-                                    eprintln!(
-                                        "Failed to submit upgrade write for conn {}: {}",
-                                        conn_id, e
-                                    );
+                                    tracing::error!(conn_id, error = %e, "Failed to submit upgrade write");
                                 }
                             } else {
-                                eprintln!(
-                                    "Conn {}: upgrade requested but no Sec-WebSocket-Key",
-                                    conn_id
-                                );
+                                tracing::warn!(conn_id, "Upgrade requested but no Sec-WebSocket-Key");
                                 self.remove_connection(conn_id, ws_handler);
                             }
                         }
@@ -296,19 +281,13 @@ impl ConnManager {
 
                 ConnectionAction::SendData(data) => {
                     if let Err(e) = self.submit_write(conn_id, data) {
-                        eprintln!(
-                            "Failed to submit data write for conn {}: {}",
-                            conn_id, e
-                        );
+                        tracing::error!(conn_id, error = %e, "Failed to submit data write");
                     }
                 }
 
                 ConnectionAction::UpgradeToWebSocket(data) => {
                     if let Err(e) = self.submit_write(conn_id, data) {
-                        eprintln!(
-                            "Failed to submit upgrade write for conn {}: {}",
-                            conn_id, e
-                        );
+                        tracing::error!(conn_id, error = %e, "Failed to submit upgrade write");
                     }
                 }
 
@@ -362,10 +341,7 @@ impl ConnManager {
         for (conn_id, data) in writes {
             if self.connections.contains(conn_id) {
                 if let Err(e) = self.submit_write(conn_id, data) {
-                    eprintln!(
-                        "Failed to submit pending write for conn {}: {}",
-                        conn_id, e
-                    );
+                    tracing::error!(conn_id, error = %e, "Failed to submit pending write");
                 }
             }
         }

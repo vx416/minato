@@ -1,9 +1,10 @@
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io;
 use std::net::{SocketAddr, TcpListener};
-use crate::protocol::http::{HttpRequest, HttpResponse};
 use crate::runtime::io_uring::IoUringConfig;
-use websocket_codec::Message;
+
+// Re-export handler traits from handler module
+pub use super::handler::{HttpAction, HttpHandler, WsHandler, WsSender};
 
 // ============================================================================
 // Socket helpers (kept from original)
@@ -81,45 +82,6 @@ fn create_reusable_socket(addr: SocketAddr) -> io::Result<Socket> {
 }
 
 // ============================================================================
-// Handler traits
-// ============================================================================
-
-/// Action returned by HttpHandler to indicate how to handle the request
-pub enum HttpAction {
-    /// Send an HTTP response
-    Response(HttpResponse),
-    /// Upgrade this connection to WebSocket
-    UpgradeWebSocket,
-    /// Close the connection
-    Close,
-}
-
-/// Handler for HTTP requests
-pub trait HttpHandler: Send + Sync {
-    fn on_request(&self, conn_id: usize, request: &HttpRequest) -> HttpAction;
-}
-
-/// Sender interface for writing to a WebSocket connection.
-/// Send + Sync so it can be stored in thread-safe collections.
-pub trait WsSender: Send + Sync {
-    fn send(&self, message: &Message);
-    fn close(&self);
-    fn conn_id(&self) -> usize;
-}
-
-/// Handler for WebSocket events
-pub trait WsHandler: Send + Sync {
-    /// Called when a WebSocket connection is established.
-    /// The handler should store the sender for later use (e.g., in on_message).
-    fn on_open(&self, sender: Box<dyn WsSender>);
-    /// Called when a WebSocket message is received
-    fn on_message(&self, conn_id: usize, message: &Message);
-    /// Called when a WebSocket connection is closed.
-    /// The handler should remove the stored sender.
-    fn on_close(&self, conn_id: usize);
-}
-
-// ============================================================================
 // Server configuration
 // ============================================================================
 
@@ -174,10 +136,7 @@ where
     let ws_handler = Arc::new(ws_handler);
     let mut handles = Vec::with_capacity(config.num_threads);
 
-    println!(
-        "Starting server on {}, {} threads",
-        config.addr, config.num_threads
-    );
+    tracing::info!(addr = %config.addr, threads = config.num_threads, "Starting server");
 
     for (thread_id, listener) in listeners.into_iter().enumerate() {
         let io_uring_config = config.io_uring_config.clone();
@@ -185,7 +144,7 @@ where
         let ws_h = Arc::clone(&ws_handler);
 
         let handle = thread::spawn(move || {
-            println!("Thread {} starting ConnManager", thread_id);
+            tracing::info!(thread_id, "Starting ConnManager");
             let mut conn_manager = ConnManager::new(io_uring_config, listener)
                 .expect(&format!("Thread {} failed to create ConnManager", thread_id));
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());

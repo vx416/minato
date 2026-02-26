@@ -1,39 +1,45 @@
 fn main() {
-    println!("Starting minato server...");
+    #[cfg(feature = "tracing-subscriber")]
+    tracing_subscriber::fmt::init();
+    tracing::info!("Starting minato server...");
 
     #[cfg(target_os = "linux")]
     {
-        use minato::net::server::{
-            start, HttpAction, HttpHandler, ServerConfig, WsHandler, WsSender,
-        };
-        use minato::protocol::http::{HttpRequest, HttpResponse};
+        use minato::adapter::matchit_router::MatchitHttpAdapter;
+        use minato::net::handler::{HttpAction, WsHandler, WsSender};
+        use minato::net::server::{start, ServerConfig};
+        use minato::protocol::http::HttpResponse;
         use minato::protocol::ws::text_message;
         use std::collections::HashMap;
         use std::sync::Mutex;
         use websocket_codec::Message;
 
-        struct SampleHttpHandler;
-
-        impl HttpHandler for SampleHttpHandler {
-            fn on_request(&self, conn_id: usize, request: &HttpRequest) -> HttpAction {
-                if let Some(upgrade) = request.header("upgrade") {
+        let router = MatchitHttpAdapter::new()
+            .insert("GET", "/ws", |conn_id, req| {
+                if let Some(upgrade) = req.header("upgrade") {
                     if upgrade.eq_ignore_ascii_case("websocket") {
-                        println!("Conn {}: upgrading to WebSocket", conn_id);
+                        tracing::info!(conn_id, "upgrading to WebSocket");
                         return HttpAction::UpgradeWebSocket;
                     }
                 }
+                HttpAction::Response(HttpResponse::ok(req).text("WebSocket endpoint"))
+            })
+            .insert("GET", "/health", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("ok"))
+            })
+            .insert("GET", "/users/{id}", |_, req| {
+                let id = req.params.get("id").unwrap();
+                HttpAction::Response(
+                    HttpResponse::ok(req)
+                        .json(&format!(r#"{{"id":"{}"}}"#, id)),
+                )
+            })
+            .insert("POST", "/api/echo", |_, req| {
+                HttpAction::Response(
+                    HttpResponse::ok(req).body(req.body.clone()),
+                )
+            });
 
-                println!(
-                    "Conn {}: {} {}",
-                    conn_id, request.method, request.path
-                );
-                let response = HttpResponse::ok(request)
-                    .text(&format!("Hello from minato! Path: {}", request.path));
-                HttpAction::Response(response)
-            }
-        }
-
-        /// Echo WebSocket handler: stores senders and echoes back every message.
         struct EchoWsHandler {
             senders: Mutex<HashMap<usize, Box<dyn WsSender>>>,
         }
@@ -49,16 +55,12 @@ fn main() {
         impl WsHandler for EchoWsHandler {
             fn on_open(&self, sender: Box<dyn WsSender>) {
                 let conn_id = sender.conn_id();
-                println!("WebSocket conn {} opened", conn_id);
+                tracing::info!(conn_id, "WebSocket opened");
                 self.senders.lock().unwrap().insert(conn_id, sender);
             }
 
             fn on_message(&self, conn_id: usize, message: &Message) {
-                println!(
-                    "WebSocket conn {}: received ({} bytes), echoing back",
-                    conn_id,
-                    message.data().len()
-                );
+                tracing::debug!(conn_id, bytes = message.data().len(), "WebSocket message received, echoing back");
                 let senders = self.senders.lock().unwrap();
                 if let Some(sender) = senders.get(&conn_id) {
                     let echo = text_message(
@@ -69,7 +71,7 @@ fn main() {
             }
 
             fn on_close(&self, conn_id: usize) {
-                println!("WebSocket conn {} closed", conn_id);
+                tracing::info!(conn_id, "WebSocket closed");
                 self.senders.lock().unwrap().remove(&conn_id);
             }
         }
@@ -80,13 +82,13 @@ fn main() {
             ..Default::default()
         };
 
-        if let Err(e) = start(config, SampleHttpHandler, EchoWsHandler::new()) {
-            eprintln!("Server error: {}", e);
+        if let Err(e) = start(config, router, EchoWsHandler::new()) {
+            tracing::error!(error = %e, "Server error");
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        eprintln!("This server requires Linux (io_uring)");
+        tracing::error!("This server requires Linux (io_uring)");
     }
 }

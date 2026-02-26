@@ -333,6 +333,7 @@ mod tests {
             version: 1,
             headers,
             body: Vec::new(),
+            params: HashMap::new(),
         };
 
         let response_bytes = conn.prepare_upgrade(&request);
@@ -361,6 +362,7 @@ mod tests {
             version: 1,
             headers: HashMap::new(), // No sec-websocket-key
             body: Vec::new(),
+            params: HashMap::new(),
         };
 
         let response_bytes = conn.prepare_upgrade(&request);
