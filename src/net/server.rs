@@ -7,8 +7,6 @@ use crate::protocol::http::{HttpRequest, HttpResponse};
 use crate::runtime::io_uring::IoUringConfig;
 use websocket_codec::Message;
 
-// implementation: refactor-net-module_task_2 — Handler traits, ServerConfig, create_listeners, start
-
 // ============================================================================
 // Socket helpers (kept from original)
 // ============================================================================
@@ -145,26 +143,66 @@ impl Default for ServerConfig {
 // Server functions
 // ============================================================================
 
-/// Create N reusable TCP listeners, one per thread, each with SO_REUSEPORT
+/// Create N reusable TCP listeners, one per thread, each with SO_REUSEPORT.
+/// Each listener binds to the same address so the kernel distributes
+/// incoming connections across threads.
 pub fn create_listeners(config: &ServerConfig) -> io::Result<Vec<TcpListener>> {
-    // implementation: refactor-net-module_task_2
-    todo!("create_listeners")
+    let mut listeners = Vec::with_capacity(config.num_threads);
+    for _ in 0..config.num_threads {
+        let socket = create_reusable_socket(config.addr)?;
+        let listener: TcpListener = socket.into();
+        listeners.push(listener);
+    }
+    Ok(listeners)
 }
 
-/// Create listeners, spawn threads, each running a ConnManager with the handlers
+/// Create listeners, spawn threads, each running a ConnManager with the handlers.
+/// Blocks until all threads complete (i.e., the server shuts down).
 #[cfg(target_os = "linux")]
 pub fn start<H, W>(config: ServerConfig, http_handler: H, ws_handler: W) -> io::Result<()>
 where
     H: HttpHandler + 'static,
     W: WsHandler + 'static,
 {
-    // implementation: refactor-net-module_task_2
-    todo!("start server")
+    use super::conn_manager::ConnManager;
+
+    let listeners = create_listeners(&config)?;
+    let http_handler = Arc::new(http_handler);
+    let ws_handler = Arc::new(ws_handler);
+    let mut handles = Vec::with_capacity(config.num_threads);
+
+    println!(
+        "Starting server on {}, {} threads",
+        config.addr, config.num_threads
+    );
+
+    for (thread_id, listener) in listeners.into_iter().enumerate() {
+        let io_uring_config = config.io_uring_config.clone();
+        let http_h = Arc::clone(&http_handler);
+        let ws_h = Arc::clone(&ws_handler);
+
+        let handle = thread::spawn(move || {
+            println!("Thread {} starting ConnManager", thread_id);
+            let mut conn_manager = ConnManager::new(io_uring_config, listener)
+                .expect(&format!("Thread {} failed to create ConnManager", thread_id));
+            conn_manager.run(http_h.as_ref(), ws_h.as_ref());
+        });
+
+        handles.push(handle);
+    }
+
+    for handle in handles {
+        handle.join().expect("Thread panicked");
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // implementation: refactor-net-module_task_5 — server tests
 
     #[test]
     fn test_create_listeners() {
