@@ -84,10 +84,10 @@ pub fn compute_ws_accept_key(client_key: &str) -> String {
 pub fn build_upgrade_response(accept_key: &str) -> Vec<u8> {
     format!(
         "HTTP/1.1 101 Switching Protocols\r\n\
-         Upgrade: websocket\r\n\
-         Connection: Upgrade\r\n\
-         Sec-WebSocket-Accept: {}\r\n\
-         \r\n",
+Upgrade: websocket\r\n\
+Connection: Upgrade\r\n\
+Sec-WebSocket-Accept: {}\r\n\
+\r\n",
         accept_key
     )
     .into_bytes()
