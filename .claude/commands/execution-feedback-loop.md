@@ -38,12 +38,10 @@ For each issue in the review queue:
 
 1. Identify the worktree path: `.claude/worktrees/{issue_no}`
 2. Run `git -C .claude/worktrees/{issue_no} branch --show-current` to get the branch name.
-3. Tell the user to open the worktree in their IDE:
-
-   > To browse the code, open the worktree in your IDE:
-   > ```
-   > code .claude/worktrees/{issue_no}
-   > ```
+3. Open the worktree in VS Code:
+   ```bash
+   code {{CWD}}/.claude/worktrees/{issue_no}
+   ```
 
 4. Collect the diff:
    ```

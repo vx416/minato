@@ -45,7 +45,9 @@ The ticket contains a **Change Scope** section. Use it as the authoritative list
 
 ### Step 4 — Plan (inside subagent)
 
-Using the read context, produce an implementation plan with `software-development` and `system-design` skills:
+**Check first:** If the ticket already contains an `## Implementation Plan` section, **skip this step entirely** — use the existing plan as-is, mark todo 1 as completed, and proceed to Step 5. Do NOT re-plan or overwrite it.
+
+Only if no `## Implementation Plan` section exists: using the read context, produce an implementation plan with `software-development` and `system-design` skills:
 
 - Identify which files are affected (must match Change Scope — flag discrepancies as TBD)
 - Determine task order based on implementation dependencies
@@ -144,7 +146,9 @@ Mark todo 2 as completed.
 
 ### Step 7 — Implement (inside subagent)
 
-Implement tasks one by one using the `software-development` skill. For every function or method whose logic is modified (not just new ones from the scaffold), ensure a `// implementation: {issue_no}_task_{n}` marker is present above it — add one if it isn't already there.
+Implement tasks one by one using the `software-development` skill.
+
+**`// implementation:` markers are permanent — never remove them.** When filling in a stub or modifying any function, the marker that was placed above it in the scaffold MUST remain. If a file edit would overwrite a marker, re-add it immediately. For any function or method modified that does not already have a marker, add one above it before committing.
 
 After each task, verify the code compiles and tests pass before committing:
 
