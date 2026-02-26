@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use super::conn::{Connection, ConnectionAction, ConnectionState};
 #[cfg(target_os = "linux")]
-use super::server::{HttpAction, HttpHandler, WsHandler, WsSender};
+use super::handler::{HttpAction, HttpHandler, WsHandler, WsSender};
 #[cfg(target_os = "linux")]
 use crate::protocol::ws::encode_ws_frame;
 #[cfg(target_os = "linux")]
