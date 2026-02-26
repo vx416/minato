@@ -193,6 +193,9 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
 // ---------------------------------------------------------------------------
 
 fn bench_ws_pingpong(c: &mut Criterion) {
+    // Initialize tracing so we can see minato server logs
+    let _ = tracing_subscriber::fmt::try_init();
+
     let mut group = c.benchmark_group("ws_pingpong");
     let n_messages: usize = 100;
 
