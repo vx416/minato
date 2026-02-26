@@ -87,6 +87,10 @@ impl ConnManager {
             .submit_accept(listener_fd)
             .expect("Failed to submit initial accept");
 
+        // Submit initial timeout so the event loop wakes periodically
+        // (enables shutdown checks and pending-writes drain when idle)
+        let _ = self.io_uring_runtime.submit_timeout(1_000_000_000); // 1 second
+
         println!("ConnManager event loop started");
 
         while !self.shutdown.load(Ordering::SeqCst) {
@@ -211,7 +215,11 @@ impl ConnManager {
                         }
                     }
 
-                    _ => {}
+                    _ => {
+                        // Timeout or other completion: re-submit timeout and drain writes
+                        self.drain_pending_writes();
+                        let _ = self.io_uring_runtime.submit_timeout(1_000_000_000);
+                    }
                 }
             }
         }
