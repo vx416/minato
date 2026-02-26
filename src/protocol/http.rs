@@ -317,6 +317,7 @@ impl HttpResponse {
     }
 }
 
+// implementation: http-router-adapter_task_1
 /// HTTP 請求結構
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
@@ -325,6 +326,7 @@ pub struct HttpRequest {
     pub version: u8,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
+    pub params: HashMap<String, String>,
 }
 
 impl HttpRequest {
@@ -464,6 +466,7 @@ pub fn parse_http_request(buffer: &[u8]) -> Option<(HttpRequest, usize)> {
             version,
             headers: headers_map,
             body,
+            params: HashMap::new(),
         },
         total_len,
     ))
@@ -593,6 +596,7 @@ mod tests {
             version,
             headers: HashMap::new(),
             body: Vec::new(),
+            params: HashMap::new(),
         }
     }
 

@@ -13,6 +13,7 @@ bytes = "1"
 tokio-util = { version = "0.7", features = ["codec"] }
 sha1_smol = "1.0"
 base64 = "0.22"
+matchit = "0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 io-uring = "0.7"
