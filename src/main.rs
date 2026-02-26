@@ -7,6 +7,9 @@ fn main() {
             start, HttpAction, HttpHandler, ServerConfig, WsHandler, WsSender,
         };
         use minato::protocol::http::{HttpRequest, HttpResponse};
+        use minato::protocol::ws::text_message;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
         use websocket_codec::Message;
 
         struct SampleHttpHandler;
@@ -30,24 +33,44 @@ fn main() {
             }
         }
 
-        struct EchoWsHandler;
+        /// Echo WebSocket handler: stores senders and echoes back every message.
+        struct EchoWsHandler {
+            senders: Mutex<HashMap<usize, Box<dyn WsSender>>>,
+        }
+
+        impl EchoWsHandler {
+            fn new() -> Self {
+                Self {
+                    senders: Mutex::new(HashMap::new()),
+                }
+            }
+        }
 
         impl WsHandler for EchoWsHandler {
             fn on_open(&self, sender: Box<dyn WsSender>) {
-                println!("WebSocket conn {} opened", sender.conn_id());
-                let _ = sender;
+                let conn_id = sender.conn_id();
+                println!("WebSocket conn {} opened", conn_id);
+                self.senders.lock().unwrap().insert(conn_id, sender);
             }
 
             fn on_message(&self, conn_id: usize, message: &Message) {
                 println!(
-                    "WebSocket conn {}: received message ({} bytes)",
+                    "WebSocket conn {}: received ({} bytes), echoing back",
                     conn_id,
                     message.data().len()
                 );
+                let senders = self.senders.lock().unwrap();
+                if let Some(sender) = senders.get(&conn_id) {
+                    let echo = text_message(
+                        &String::from_utf8_lossy(message.data()),
+                    );
+                    sender.send(&echo);
+                }
             }
 
             fn on_close(&self, conn_id: usize) {
                 println!("WebSocket conn {} closed", conn_id);
+                self.senders.lock().unwrap().remove(&conn_id);
             }
         }
 
@@ -57,7 +80,7 @@ fn main() {
             ..Default::default()
         };
 
-        if let Err(e) = start(config, SampleHttpHandler, EchoWsHandler) {
+        if let Err(e) = start(config, SampleHttpHandler, EchoWsHandler::new()) {
             eprintln!("Server error: {}", e);
         }
     }
