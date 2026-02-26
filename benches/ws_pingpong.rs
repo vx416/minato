@@ -4,7 +4,7 @@
 //
 // Compares:
 //   - minato (io_uring) — Linux only, skipped gracefully on other platforms
-//   - tokio-tungstenite (epoll) — cross-platform baseline
+//   - axum (epoll/tokio) — cross-platform baseline
 //
 // Each benchmark:
 //   1. Starts an echo WS server on a random port
@@ -15,43 +15,48 @@
 use criterion::{criterion_group, criterion_main, Criterion};
 
 // ---------------------------------------------------------------------------
-// tokio-tungstenite echo benchmark (works on all platforms)
+// Axum echo WS server (epoll/tokio baseline, works on all platforms)
 // ---------------------------------------------------------------------------
 
-/// Start a tokio-tungstenite echo WS server on a random port.
+/// Start an Axum WebSocket echo server on a random port.
 /// Returns the server address.
-fn start_tungstenite_echo_server() -> std::net::SocketAddr {
+fn start_axum_echo_server() -> std::net::SocketAddr {
     use std::net::TcpListener;
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind");
     let addr = listener.local_addr().unwrap();
 
-    // Spawn the server in a background thread running its own tokio runtime
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            loop {
-                let (stream, _) = match listener.accept().await {
-                    Ok(s) => s,
-                    Err(_) => continue,
-                };
-                tokio::spawn(async move {
-                    use futures_util::{SinkExt, StreamExt};
-                    let ws_stream =
-                        tokio_tungstenite::accept_async(stream).await.unwrap();
-                    let (mut write, mut read) = ws_stream.split();
-                    while let Some(Ok(msg)) = read.next().await {
-                        if msg.is_text() || msg.is_binary() {
-                            if write.send(msg).await.is_err() {
+            use axum::{
+                extract::ws::{Message, WebSocket, WebSocketUpgrade},
+                response::IntoResponse,
+                routing::get,
+                Router,
+            };
+
+            async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
+                ws.on_upgrade(handle_socket)
+            }
+
+            async fn handle_socket(mut socket: WebSocket) {
+                while let Some(Ok(msg)) = socket.recv().await {
+                    match msg {
+                        Message::Text(_) | Message::Binary(_) => {
+                            if socket.send(msg).await.is_err() {
                                 break;
                             }
-                        } else if msg.is_close() {
-                            break;
                         }
+                        Message::Close(_) => break,
+                        _ => {}
                     }
-                });
+                }
             }
+
+            let app = Router::new().route("/", get(ws_handler));
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
         });
     });
 
@@ -61,7 +66,7 @@ fn start_tungstenite_echo_server() -> std::net::SocketAddr {
 }
 
 /// Connect a tungstenite client and perform N ping/pong round-trips.
-fn tungstenite_ping_pong(addr: std::net::SocketAddr, n: usize) {
+fn ws_ping_pong(addr: std::net::SocketAddr, n: usize) {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async move {
         use futures_util::{SinkExt, StreamExt};
@@ -174,13 +179,6 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     addr
 }
 
-/// Connect a tungstenite client to the minato server and perform N round-trips.
-#[cfg(target_os = "linux")]
-fn minato_ping_pong(addr: std::net::SocketAddr, n: usize) {
-    // Reuse the same tungstenite client logic
-    tungstenite_ping_pong(addr, n);
-}
-
 // ---------------------------------------------------------------------------
 // Criterion benchmark functions
 // ---------------------------------------------------------------------------
@@ -189,18 +187,18 @@ fn bench_ws_pingpong(c: &mut Criterion) {
     let mut group = c.benchmark_group("ws_pingpong");
     let n_messages: usize = 100;
 
-    // tokio-tungstenite benchmark (works on all platforms)
-    let tungstenite_addr = start_tungstenite_echo_server();
-    group.bench_function("tokio_tungstenite_echo", |b| {
-        b.iter(|| tungstenite_ping_pong(tungstenite_addr, n_messages));
+    // Axum (epoll/tokio) benchmark — works on all platforms
+    let axum_addr = start_axum_echo_server();
+    group.bench_function("axum_echo", |b| {
+        b.iter(|| ws_ping_pong(axum_addr, n_messages));
     });
 
-    // minato benchmark (Linux only)
+    // minato (io_uring) benchmark — Linux only
     #[cfg(target_os = "linux")]
     {
         let minato_addr = start_minato_echo_server();
         group.bench_function("minato_echo", |b| {
-            b.iter(|| minato_ping_pong(minato_addr, n_messages));
+            b.iter(|| ws_ping_pong(minato_addr, n_messages));
         });
     }
 
