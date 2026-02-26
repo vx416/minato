@@ -126,13 +126,67 @@ impl<T> RingBuffer<T> {
         self.slots[idx].status.store(READY, Ordering::Release);
     }
 
+    /// Batch drain all contiguous READY slots into `out`.
+    ///
+    /// **Must be called from a single reader thread.**
+    ///
+    /// Scans from `read_head` forward, collecting values from contiguous
+    /// READY slots and resetting them to EMPTY. Advances `read_head` once
+    /// at the end (not per-item), and issues a single conditional futex_wake.
+    /// Returns the number of items drained.
+    pub fn drain_batch(&self, out: &mut Vec<T>) -> usize {
+        let rsn = self.read_head.load(Ordering::Relaxed);
+        let wsn = self.write_head.load(Ordering::Relaxed);
+
+        if rsn == wsn {
+            return 0;
+        }
+
+        let mut count = 0u64;
+        let mut sn = rsn;
+
+        // Scan contiguous READY slots
+        while sn != wsn {
+            let idx = (sn & self.mask()) as usize;
+            let status = self.slots[idx].status.load(Ordering::Acquire);
+
+            if status != READY {
+                break; // gap — writer still in-flight
+            }
+
+            // SAFETY: status == READY means the writer is done. We are the sole reader.
+            let value = unsafe { (*self.slots[idx].value.get()).take() };
+            if let Some(v) = value {
+                out.push(v);
+            }
+
+            // Reset slot for reuse
+            self.slots[idx].status.store(EMPTY, Ordering::Release);
+            sn += 1;
+            count += 1;
+        }
+
+        if count > 0 {
+            // Check if writers might be blocked before advancing read_head.
+            let may_have_waiters =
+                wsn.wrapping_sub(rsn) >= self.concurrent_window;
+
+            // Single atomic store to advance read frontier.
+            self.read_head.store(rsn + count, Ordering::Release);
+
+            if may_have_waiters {
+                wake_on_read_head(&self.read_head);
+            }
+        }
+
+        count as usize
+    }
+
     /// Drain all contiguous completed slots from the read frontier.
     ///
     /// **Must be called from a single reader thread.**
     ///
-    /// Scans from `read_head`, stopping at the first non-READY slot (gap
-    /// where a writer hasn't finished yet). This is identical to MySQL's
-    /// `log_writer` thread scanning `recent_written`.
+    /// Per-item iterator variant. For bulk consumption, prefer `drain_batch`.
     pub fn drain(&self) -> RingBufferDrain<'_, T> {
         RingBufferDrain { ring: self }
     }
@@ -223,7 +277,7 @@ impl<T: Send> MpscQueue<T> for RingBuffer<T> {
     }
 
     fn drain_to(&self, _partition: isize, out: &mut Vec<T>) {
-        out.extend(self.drain());
+        self.drain_batch(out);
     }
 }
 
