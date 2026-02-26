@@ -3,35 +3,43 @@ fn main() {
 
     #[cfg(target_os = "linux")]
     {
+        use minato::net::router::Router;
         use minato::net::server::{
-            start, HttpAction, HttpHandler, ServerConfig, WsHandler, WsSender,
+            start, HttpAction, ServerConfig, WsHandler, WsSender,
         };
-        use minato::protocol::http::{HttpRequest, HttpResponse};
+        use minato::protocol::http::HttpResponse;
         use minato::protocol::ws::text_message;
         use std::collections::HashMap;
         use std::sync::Mutex;
         use websocket_codec::Message;
 
-        struct SampleHttpHandler;
-
-        impl HttpHandler for SampleHttpHandler {
-            fn on_request(&self, conn_id: usize, request: &HttpRequest) -> HttpAction {
-                if let Some(upgrade) = request.header("upgrade") {
+        // Build the router with route handlers
+        let router = Router::new()
+            .get("/ws", |conn_id, req| {
+                // Check for WebSocket upgrade header
+                if let Some(upgrade) = req.header("upgrade") {
                     if upgrade.eq_ignore_ascii_case("websocket") {
                         println!("Conn {}: upgrading to WebSocket", conn_id);
                         return HttpAction::UpgradeWebSocket;
                     }
                 }
-
-                println!(
-                    "Conn {}: {} {}",
-                    conn_id, request.method, request.path
-                );
-                let response = HttpResponse::ok(request)
-                    .text(&format!("Hello from minato! Path: {}", request.path));
-                HttpAction::Response(response)
-            }
-        }
+                HttpAction::Response(HttpResponse::ok(req).text("WebSocket endpoint"))
+            })
+            .get("/health", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("ok"))
+            })
+            .get("/users/{id}", |_, req| {
+                let id = req.params.get("id").unwrap();
+                HttpAction::Response(
+                    HttpResponse::ok(req)
+                        .json(&format!(r#"{{"id":"{}"}}"#, id)),
+                )
+            })
+            .post("/api/echo", |_, req| {
+                HttpAction::Response(
+                    HttpResponse::ok(req).body(req.body.clone()),
+                )
+            });
 
         /// Echo WebSocket handler: stores senders and echoes back every message.
         struct EchoWsHandler {
@@ -80,7 +88,7 @@ fn main() {
             ..Default::default()
         };
 
-        if let Err(e) = start(config, SampleHttpHandler, EchoWsHandler::new()) {
+        if let Err(e) = start(config, router, EchoWsHandler::new()) {
             eprintln!("Server error: {}", e);
         }
     }
