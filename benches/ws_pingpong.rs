@@ -133,11 +133,19 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
         },
     };
 
-    let router = MatchitHttpAdapter::new().insert("GET", "/", |_conn_id, req| {
+    let router = MatchitHttpAdapter::new().insert("GET", "/", |conn_id, req| {
+        tracing::info!(conn_id, path = %req.path, "HTTP handler called");
         if let Some(upgrade) = req.header("upgrade") {
+            tracing::info!(conn_id, upgrade = %upgrade, "Found upgrade header");
             if upgrade.eq_ignore_ascii_case("websocket") {
+                let has_key = req.header("sec-websocket-key").is_some();
+                tracing::info!(conn_id, has_key, "Returning UpgradeWebSocket");
                 return HttpAction::UpgradeWebSocket;
             }
+        } else {
+            tracing::warn!(conn_id, "No upgrade header found");
+            let headers: Vec<_> = req.headers.keys().collect();
+            tracing::info!(conn_id, ?headers, "Request headers");
         }
         HttpAction::Response(HttpResponse::ok(req).text("ws endpoint"))
     });
@@ -149,16 +157,21 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     impl WsHandler for BenchWsHandler {
         fn on_open(&self, sender: Box<dyn WsSender>) {
             let id = sender.conn_id();
+            tracing::info!(conn_id = id, "WS on_open");
             self.senders.lock().unwrap().insert(id, sender);
         }
         fn on_message(&self, conn_id: usize, message: &Message) {
+            tracing::debug!(conn_id, len = message.data().len(), "WS on_message");
             let senders = self.senders.lock().unwrap();
             if let Some(sender) = senders.get(&conn_id) {
                 let echo = text_message(&String::from_utf8_lossy(message.data()));
                 sender.send(&echo);
+            } else {
+                tracing::warn!(conn_id, "No sender found for conn_id");
             }
         }
         fn on_close(&self, conn_id: usize) {
+            tracing::info!(conn_id, "WS on_close");
             self.senders.lock().unwrap().remove(&conn_id);
         }
     }
@@ -169,22 +182,27 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     });
 
     // Create listeners and spawn threads
+    tracing::info!(%addr, "Creating minato listeners");
     let listeners = create_listeners(&config).expect("Failed to create listeners");
+    tracing::info!(count = listeners.len(), "Listeners created");
 
-    for listener in listeners {
+    for (i, listener) in listeners.into_iter().enumerate() {
         let io_uring_config = config.io_uring_config.clone();
         let http_h = Arc::clone(&router);
         let ws_h = Arc::clone(&ws_handler);
 
         std::thread::spawn(move || {
+            tracing::info!(thread = i, "ConnManager starting");
             let mut conn_manager =
                 ConnManager::new(io_uring_config, listener).expect("Failed to create ConnManager");
+            tracing::info!(thread = i, "ConnManager running");
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());
         });
     }
 
     // Give the server time to start
     std::thread::sleep(std::time::Duration::from_millis(200));
+    tracing::info!(%addr, "Minato echo server started");
     addr
 }
 
