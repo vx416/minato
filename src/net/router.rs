@@ -17,17 +17,25 @@ pub struct Router {
 impl Router {
     // implementation: http-router-adapter_task_3
     pub fn new() -> Self {
-        todo!()
+        Self {
+            routes: HashMap::new(),
+        }
     }
 
     // implementation: http-router-adapter_task_3
     pub fn route(
-        self,
+        mut self,
         method: &str,
         path: &str,
         handler: impl Fn(usize, &HttpRequest) -> HttpAction + Send + Sync + 'static,
     ) -> Self {
-        todo!()
+        let method_router = self.routes
+            .entry(method.to_ascii_uppercase())
+            .or_insert_with(MatchitRouter::new);
+        method_router
+            .insert(path, Box::new(handler))
+            .expect("failed to insert route");
+        self
     }
 
     // implementation: http-router-adapter_task_3
@@ -36,7 +44,7 @@ impl Router {
         path: &str,
         handler: impl Fn(usize, &HttpRequest) -> HttpAction + Send + Sync + 'static,
     ) -> Self {
-        todo!()
+        self.route("GET", path, handler)
     }
 
     // implementation: http-router-adapter_task_3
@@ -45,7 +53,7 @@ impl Router {
         path: &str,
         handler: impl Fn(usize, &HttpRequest) -> HttpAction + Send + Sync + 'static,
     ) -> Self {
-        todo!()
+        self.route("POST", path, handler)
     }
 
     // implementation: http-router-adapter_task_3
@@ -54,7 +62,7 @@ impl Router {
         path: &str,
         handler: impl Fn(usize, &HttpRequest) -> HttpAction + Send + Sync + 'static,
     ) -> Self {
-        todo!()
+        self.route("PUT", path, handler)
     }
 
     // implementation: http-router-adapter_task_3
@@ -63,14 +71,28 @@ impl Router {
         path: &str,
         handler: impl Fn(usize, &HttpRequest) -> HttpAction + Send + Sync + 'static,
     ) -> Self {
-        todo!()
+        self.route("DELETE", path, handler)
     }
 }
 
 // implementation: http-router-adapter_task_3
 impl HttpHandler for Router {
     fn on_request(&self, conn_id: usize, request: &HttpRequest) -> HttpAction {
-        todo!()
+        let method_router = match self.routes.get(&request.method) {
+            Some(r) => r,
+            None => return HttpAction::Response(HttpResponse::not_found(request)),
+        };
+
+        match method_router.at(&request.path) {
+            Ok(matched) => {
+                let mut req = request.clone();
+                req.params = matched.params.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+                (matched.value)(conn_id, &req)
+            }
+            Err(_) => HttpAction::Response(HttpResponse::not_found(request)),
+        }
     }
 }
 
@@ -79,28 +101,94 @@ impl HttpHandler for Router {
 mod tests {
     use super::*;
 
+    fn make_request(method: &str, path: &str) -> HttpRequest {
+        HttpRequest {
+            method: method.to_string(),
+            path: path.to_string(),
+            version: 1,
+            headers: HashMap::new(),
+            body: Vec::new(),
+            params: HashMap::new(),
+        }
+    }
+
+    fn is_not_found(action: &HttpAction) -> bool {
+        match action {
+            HttpAction::Response(resp) => resp.get_status_code() == 404,
+            _ => false,
+        }
+    }
+
+    fn response_body(action: &HttpAction) -> Option<String> {
+        match action {
+            HttpAction::Response(resp) => Some(String::from_utf8_lossy(&resp.body).to_string()),
+            _ => None,
+        }
+    }
+
     #[test]
     fn test_basic_get_route() {
-        todo!()
+        let router = Router::new()
+            .get("/health", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("ok"))
+            });
+
+        let req = make_request("GET", "/health");
+        let action = router.on_request(0, &req);
+        assert_eq!(response_body(&action), Some("ok".to_string()));
     }
 
     #[test]
     fn test_path_params_extraction() {
-        todo!()
+        let router = Router::new()
+            .get("/users/{id}", |_, req| {
+                let id = req.params.get("id").unwrap().clone();
+                HttpAction::Response(HttpResponse::ok(req).text(&id))
+            });
+
+        let req = make_request("GET", "/users/42");
+        let action = router.on_request(0, &req);
+        assert_eq!(response_body(&action), Some("42".to_string()));
     }
 
     #[test]
     fn test_404_unmatched_path() {
-        todo!()
+        let router = Router::new()
+            .get("/health", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("ok"))
+            });
+
+        let req = make_request("GET", "/nonexistent");
+        let action = router.on_request(0, &req);
+        assert!(is_not_found(&action));
     }
 
     #[test]
     fn test_404_unmatched_method() {
-        todo!()
+        let router = Router::new()
+            .get("/health", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("ok"))
+            });
+
+        let req = make_request("POST", "/health");
+        let action = router.on_request(0, &req);
+        assert!(is_not_found(&action));
     }
 
     #[test]
     fn test_multiple_methods_same_path() {
-        todo!()
+        let router = Router::new()
+            .get("/api/data", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("get"))
+            })
+            .post("/api/data", |_, req| {
+                HttpAction::Response(HttpResponse::ok(req).text("post"))
+            });
+
+        let get_req = make_request("GET", "/api/data");
+        assert_eq!(response_body(&router.on_request(0, &get_req)), Some("get".to_string()));
+
+        let post_req = make_request("POST", "/api/data");
+        assert_eq!(response_body(&router.on_request(0, &post_req)), Some("post".to_string()));
     }
 }
