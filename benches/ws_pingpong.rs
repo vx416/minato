@@ -2,24 +2,33 @@
 //
 // Criterion benchmark: WebSocket ping/pong round-trip latency.
 //
+// Benchmarks:
+//   - single_conn:  1 connection,  100 msg round-trips per iteration
+//   - multi_conn:  10 connections, 100 msg round-trips each per iteration
+//
 // Compares:
 //   - minato (io_uring) — Linux only, skipped gracefully on other platforms
 //   - axum (epoll/tokio) — cross-platform baseline
-//
-// Each benchmark:
-//   1. Starts an echo WS server on a random port
-//   2. Connects a client
-//   3. Sends N text messages, reads N echoed replies
-//   4. Measures total round-trip time
 
 use criterion::{criterion_group, criterion_main, Criterion};
+use futures_util::{SinkExt, StreamExt};
+
+type WsSink = futures_util::stream::SplitSink<
+    tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    tungstenite::Message,
+>;
+type WsStream = futures_util::stream::SplitStream<
+    tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+>;
 
 // ---------------------------------------------------------------------------
 // Axum echo WS server (epoll/tokio baseline, works on all platforms)
 // ---------------------------------------------------------------------------
 
-/// Start an Axum WebSocket echo server on a random port.
-/// Returns the server address.
 fn start_axum_echo_server() -> std::net::SocketAddr {
     use std::net::TcpListener;
 
@@ -60,47 +69,14 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
         });
     });
 
-    // Give the server a moment to start listening
     std::thread::sleep(std::time::Duration::from_millis(50));
     addr
 }
 
-/// Connect a tungstenite client, return split (sink, stream) for reuse across iterations.
-fn ws_connect(
-    rt: &tokio::runtime::Runtime,
-    addr: std::net::SocketAddr,
-) -> (
-    futures_util::stream::SplitSink<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-        tungstenite::Message,
-    >,
-    futures_util::stream::SplitStream<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-    >,
-) {
-    rt.block_on(async move {
-        use futures_util::StreamExt;
-        use tokio_tungstenite::connect_async;
-
-        let url = format!("ws://{}/", addr);
-        let (ws_stream, _) = connect_async(&url)
-            .await
-            .unwrap_or_else(|e| panic!("Failed to connect to {}: {}", url, e));
-        ws_stream.split()
-    })
-}
-
 // ---------------------------------------------------------------------------
-// minato echo benchmark (Linux only)
+// minato echo server (Linux only)
 // ---------------------------------------------------------------------------
 
-/// Start a minato echo WS server on a random port.
-/// Returns the server address.
-/// Only available on Linux where io_uring is supported.
 #[cfg(target_os = "linux")]
 fn start_minato_echo_server() -> std::net::SocketAddr {
     use minato::adapter::matchit_router::MatchitHttpAdapter;
@@ -114,7 +90,6 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     use std::sync::{Arc, Mutex};
     use websocket_codec::Message;
 
-    // Bind to a random port to get the address
     let tmp_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = tmp_listener.local_addr().unwrap();
     drop(tmp_listener);
@@ -128,19 +103,11 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
         },
     };
 
-    let router = MatchitHttpAdapter::new().insert("GET", "/", |conn_id, req| {
-        tracing::info!(conn_id, path = %req.path, "HTTP handler called");
+    let router = MatchitHttpAdapter::new().insert("GET", "/", |_conn_id, req| {
         if let Some(upgrade) = req.header("upgrade") {
-            tracing::info!(conn_id, upgrade = %upgrade, "Found upgrade header");
             if upgrade.eq_ignore_ascii_case("websocket") {
-                let has_key = req.header("sec-websocket-key").is_some();
-                tracing::info!(conn_id, has_key, "Returning UpgradeWebSocket");
                 return HttpAction::UpgradeWebSocket;
             }
-        } else {
-            tracing::warn!(conn_id, "No upgrade header found");
-            let headers: Vec<_> = req.headers.keys().collect();
-            tracing::info!(conn_id, ?headers, "Request headers");
         }
         HttpAction::Response(HttpResponse::ok(req).text("ws endpoint"))
     });
@@ -152,21 +119,16 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     impl WsHandler for BenchWsHandler {
         fn on_open(&self, sender: Box<dyn WsSender>) {
             let id = sender.conn_id();
-            tracing::info!(conn_id = id, "WS on_open");
             self.senders.lock().unwrap().insert(id, sender);
         }
         fn on_message(&self, conn_id: usize, message: &Message) {
-            tracing::debug!(conn_id, len = message.data().len(), "WS on_message");
             let senders = self.senders.lock().unwrap();
             if let Some(sender) = senders.get(&conn_id) {
                 let echo = text_message(&String::from_utf8_lossy(message.data()));
                 sender.send(&echo);
-            } else {
-                tracing::warn!(conn_id, "No sender found for conn_id");
             }
         }
         fn on_close(&self, conn_id: usize) {
-            tracing::info!(conn_id, "WS on_close");
             self.senders.lock().unwrap().remove(&conn_id);
         }
     }
@@ -176,81 +138,142 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
         senders: Mutex::new(HashMap::new()),
     });
 
-    // Create listeners and spawn threads
-    tracing::info!(%addr, "Creating minato listeners");
     let listeners = create_listeners(&config).expect("Failed to create listeners");
-    tracing::info!(count = listeners.len(), "Listeners created");
 
-    for (i, listener) in listeners.into_iter().enumerate() {
+    for listener in listeners {
         let io_uring_config = config.io_uring_config.clone();
         let http_h = Arc::clone(&router);
         let ws_h = Arc::clone(&ws_handler);
 
         std::thread::spawn(move || {
-            tracing::info!(thread = i, "ConnManager starting");
             let mut conn_manager =
                 ConnManager::new(io_uring_config, listener).expect("Failed to create ConnManager");
-            tracing::info!(thread = i, "ConnManager running");
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());
         });
     }
 
-    // Give the server time to start
     std::thread::sleep(std::time::Duration::from_millis(200));
-    tracing::info!(%addr, "Minato echo server started");
     addr
 }
 
 // ---------------------------------------------------------------------------
-// Criterion benchmark functions
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn ws_connect(
+    rt: &tokio::runtime::Runtime,
+    addr: std::net::SocketAddr,
+) -> (WsSink, WsStream) {
+    rt.block_on(async move {
+        use tokio_tungstenite::connect_async;
+        let url = format!("ws://{}/", addr);
+        let (ws, _) = connect_async(&url)
+            .await
+            .unwrap_or_else(|e| panic!("Failed to connect to {}: {}", url, e));
+        ws.split()
+    })
+}
+
+fn ws_connect_many(
+    rt: &tokio::runtime::Runtime,
+    addr: std::net::SocketAddr,
+    n: usize,
+) -> Vec<(WsSink, WsStream)> {
+    (0..n).map(|_| ws_connect(rt, addr)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Criterion benchmarks
 // ---------------------------------------------------------------------------
 
 fn bench_ws_pingpong(c: &mut Criterion) {
-    // Initialize tracing so we can see minato server logs
     let _ = tracing_subscriber::fmt::try_init();
 
-    let mut group = c.benchmark_group("ws_pingpong");
     let n_messages: usize = 100;
-
-    // Create a shared tokio runtime for the client side (avoids per-iteration overhead)
+    let n_conns: usize = 10;
     let rt = tokio::runtime::Runtime::new().unwrap();
 
-    // Axum (epoll/tokio) benchmark — works on all platforms
-    let axum_addr = start_axum_echo_server();
-    let (mut axum_sink, mut axum_stream) = ws_connect(&rt, axum_addr);
-    group.bench_function("axum_echo", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                use futures_util::{SinkExt, StreamExt};
-                for i in 0..n_messages {
-                    let msg = tungstenite::Message::Text(format!("ping-{}", i));
-                    axum_sink.send(msg).await.unwrap();
-                    let _reply = axum_stream.next().await.unwrap().unwrap();
-                }
-            });
-        });
-    });
-
-    // minato (io_uring) benchmark — Linux only
-    #[cfg(target_os = "linux")]
+    // === Single connection ===
     {
-        let minato_addr = start_minato_echo_server();
-        let (mut minato_sink, mut minato_stream) = ws_connect(&rt, minato_addr);
-        group.bench_function("minato_echo", |b| {
+        let mut group = c.benchmark_group("ws_single_conn");
+
+        let axum_addr = start_axum_echo_server();
+        let (mut axum_sink, mut axum_stream) = ws_connect(&rt, axum_addr);
+        group.bench_function("axum", |b| {
             b.iter(|| {
                 rt.block_on(async {
-                    use futures_util::{SinkExt, StreamExt};
                     for i in 0..n_messages {
                         let msg = tungstenite::Message::Text(format!("ping-{}", i));
-                        minato_sink.send(msg).await.unwrap();
-                        let _reply = minato_stream.next().await.unwrap().unwrap();
+                        axum_sink.send(msg).await.unwrap();
+                        let _reply = axum_stream.next().await.unwrap().unwrap();
                     }
                 });
             });
         });
+
+        #[cfg(target_os = "linux")]
+        {
+            let minato_addr = start_minato_echo_server();
+            let (mut minato_sink, mut minato_stream) = ws_connect(&rt, minato_addr);
+            group.bench_function("minato", |b| {
+                b.iter(|| {
+                    rt.block_on(async {
+                        for i in 0..n_messages {
+                            let msg = tungstenite::Message::Text(format!("ping-{}", i));
+                            minato_sink.send(msg).await.unwrap();
+                            let _reply = minato_stream.next().await.unwrap().unwrap();
+                        }
+                    });
+                });
+            });
+        }
+
+        group.finish();
     }
 
-    group.finish();
+    // === Multiple connections (10 concurrent) ===
+    {
+        let mut group = c.benchmark_group("ws_multi_conn");
+
+        let axum_addr = start_axum_echo_server();
+        let mut axum_conns = ws_connect_many(&rt, axum_addr, n_conns);
+        group.bench_function("axum", |b| {
+            b.iter(|| {
+                rt.block_on(async {
+                    for i in 0..n_messages {
+                        let msg_text = format!("ping-{}", i);
+                        for (sink, stream) in axum_conns.iter_mut() {
+                            let msg = tungstenite::Message::Text(msg_text.clone());
+                            sink.send(msg).await.unwrap();
+                            let _reply = stream.next().await.unwrap().unwrap();
+                        }
+                    }
+                });
+            });
+        });
+
+        #[cfg(target_os = "linux")]
+        {
+            let minato_addr = start_minato_echo_server();
+            let mut minato_conns = ws_connect_many(&rt, minato_addr, n_conns);
+            group.bench_function("minato", |b| {
+                b.iter(|| {
+                    rt.block_on(async {
+                        for i in 0..n_messages {
+                            let msg_text = format!("ping-{}", i);
+                            for (sink, stream) in minato_conns.iter_mut() {
+                                let msg = tungstenite::Message::Text(msg_text.clone());
+                                sink.send(msg).await.unwrap();
+                                let _reply = stream.next().await.unwrap().unwrap();
+                            }
+                        }
+                    });
+                });
+            });
+        }
+
+        group.finish();
+    }
 }
 
 criterion_group!(benches, bench_ws_pingpong);
