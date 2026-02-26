@@ -12,7 +12,7 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 #[derive(Debug)]
 pub enum ConnectionState {
     AwaitingRequest,
-    ProcessingHttp(HttpRequest),
+    ProcessingHttp,
     UpgradingWebSocket { accept_key: String },
     WebSocketActive,
     Closing,
@@ -106,7 +106,7 @@ impl Connection {
             Some((request, consumed)) => {
                 // Remove consumed bytes from read buffer
                 self.read_buffer.drain(..consumed);
-                self.state = ConnectionState::ProcessingHttp(request.clone());
+                self.state = ConnectionState::ProcessingHttp;
                 actions.push(ConnectionAction::HttpRequestReady(request));
             }
             None => {
@@ -257,7 +257,7 @@ mod tests {
         }
 
         // State should be ProcessingHttp
-        assert!(matches!(conn.state(), ConnectionState::ProcessingHttp(_)));
+        assert!(matches!(conn.state(), ConnectionState::ProcessingHttp));
     }
 
     #[test]
