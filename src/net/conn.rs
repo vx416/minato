@@ -1,12 +1,10 @@
 use crate::protocol::http::{HttpRequest, parse_http_request};
-use crate::protocol::ws::{parse_ws_frame, encode_ws_frame, pong_message, WsParseError};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
+use crate::protocol::ws::{
+    parse_ws_frame, encode_ws_frame, pong_message, WsParseError,
+    compute_ws_accept_key, build_upgrade_response,
+};
 use websocket_codec::{Message, Opcode};
 use std::io;
-
-/// WebSocket GUID per RFC 6455
-const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// Connection state machine states
 #[derive(Debug)]
@@ -195,28 +193,6 @@ impl Connection {
     }
 }
 
-/// Compute the Sec-WebSocket-Accept value per RFC 6455
-pub fn compute_ws_accept_key(client_key: &str) -> String {
-    let mut m = sha1_smol::Sha1::new();
-    m.update(client_key.as_bytes());
-    m.update(WS_GUID.as_bytes());
-    let hash = m.digest().bytes();
-    BASE64.encode(hash)
-}
-
-/// Build the HTTP 101 Switching Protocols response
-pub fn build_upgrade_response(accept_key: &str) -> Vec<u8> {
-    format!(
-        "HTTP/1.1 101 Switching Protocols\r\n\
-         Upgrade: websocket\r\n\
-         Connection: Upgrade\r\n\
-         Sec-WebSocket-Accept: {}\r\n\
-         \r\n",
-        accept_key
-    )
-    .into_bytes()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,14 +206,6 @@ mod tests {
         let client = std::net::TcpStream::connect(addr).unwrap();
         let (_server_stream, _) = listener.accept().unwrap();
         Connection::new_connection(client)
-    }
-
-    #[test]
-    fn test_compute_ws_accept_key() {
-        // RFC 6455 Section 4.2.2 example
-        let key = "dGhlIHNhbXBsZSBub25jZQ==";
-        let accept = compute_ws_accept_key(key);
-        assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     }
 
     #[test]
@@ -409,12 +377,4 @@ mod tests {
         assert!(matches!(conn.state(), ConnectionState::WebSocketActive));
     }
 
-    #[test]
-    fn test_build_upgrade_response() {
-        let response = build_upgrade_response("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-        let response_str = String::from_utf8(response).unwrap();
-        assert!(response_str.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
-        assert!(response_str.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
-        assert!(response_str.ends_with("\r\n\r\n"));
-    }
 }
