@@ -205,6 +205,11 @@ impl ConnManager {
                             // 101 response sent successfully — transition to WS
                             self.connections[conn_id].complete_upgrade();
 
+                            // Submit the first read for incoming WS frames
+                            if let Err(e) = self.submit_read(conn_id, 8192) {
+                                tracing::error!(conn_id, error = %e, "Failed to submit initial WS read");
+                            }
+
                             // Create WsSender and call on_open
                             let sender = Box::new(WsSenderImpl {
                                 id: conn_id,
@@ -214,10 +219,13 @@ impl ConnManager {
 
                             // Drain any writes queued by on_open
                             self.drain_pending_writes();
-                        }
-
-                        // Submit next read
-                        if self.connections.contains(conn_id) {
+                        } else if self.connections.contains(conn_id)
+                            && !self.connections[conn_id].is_ws_active()
+                        {
+                            // HTTP keep-alive: submit next read for the next request.
+                            // WS connections manage their own reads via NeedMoreData,
+                            // so we must NOT submit extra reads here — multiple
+                            // concurrent reads on the same fd corrupt frame parsing.
                             if let Err(e) = self.submit_read(conn_id, 8192) {
                                 tracing::error!(conn_id, error = %e, "Failed to submit read after write");
                             }
