@@ -1,2 +1,5 @@
 /target
 .vagrant
+/tmp
+sshconfig
+.claude
