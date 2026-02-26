@@ -9,8 +9,6 @@ use crate::runtime::io_uring::{IoUringConfig, IoUringRuntime, OpContext, OpType}
 #[cfg(target_os = "linux")]
 use slab::Slab;
 #[cfg(target_os = "linux")]
-use std::collections::HashSet;
-#[cfg(target_os = "linux")]
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
@@ -58,8 +56,6 @@ pub struct ConnManager {
     shutdown: Arc<AtomicBool>,
     tcp_listener: std::net::TcpListener,
     pending_writes: PendingWrites,
-    /// Connections that have a 101 upgrade write in-flight
-    upgrade_pending: HashSet<usize>,
 }
 
 #[cfg(target_os = "linux")]
@@ -75,7 +71,6 @@ impl ConnManager {
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
             pending_writes: Arc::new(Mutex::new(Vec::new())),
-            upgrade_pending: HashSet::new(),
         })
     }
 
@@ -186,8 +181,11 @@ impl ConnManager {
                             continue;
                         }
 
-                        // Check if this was an upgrade write completing
-                        if self.upgrade_pending.remove(&conn_id) {
+                        // Check if this write completed the WS upgrade (101 response sent)
+                        if matches!(
+                            self.connections[conn_id].state(),
+                            ConnectionState::UpgradingWebSocket { .. }
+                        ) {
                             // 101 response sent successfully — transition to WS
                             self.connections[conn_id].complete_upgrade();
 
@@ -260,11 +258,11 @@ impl ConnManager {
                         }
 
                         HttpAction::UpgradeWebSocket => {
-                            // Build the 101 response
+                            // Build the 101 response; prepare_upgrade transitions
+                            // state to UpgradingWebSocket
                             let upgrade_bytes =
                                 self.connections[conn_id].prepare_upgrade(&request);
                             if let Some(response_bytes) = upgrade_bytes {
-                                self.upgrade_pending.insert(conn_id);
                                 if let Err(e) =
                                     self.submit_write(conn_id, response_bytes)
                                 {
@@ -272,7 +270,6 @@ impl ConnManager {
                                         "Failed to submit upgrade write for conn {}: {}",
                                         conn_id, e
                                     );
-                                    self.upgrade_pending.remove(&conn_id);
                                 }
                             } else {
                                 eprintln!(
@@ -299,13 +296,11 @@ impl ConnManager {
                 }
 
                 ConnectionAction::UpgradeToWebSocket(data) => {
-                    self.upgrade_pending.insert(conn_id);
                     if let Err(e) = self.submit_write(conn_id, data) {
                         eprintln!(
                             "Failed to submit upgrade write for conn {}: {}",
                             conn_id, e
                         );
-                        self.upgrade_pending.remove(&conn_id);
                     }
                 }
 
@@ -376,7 +371,6 @@ impl ConnManager {
         let was_ws = self.connections[conn_id].is_ws_active();
         self.connections[conn_id].close();
         self.connections.remove(conn_id);
-        self.upgrade_pending.remove(&conn_id);
 
         if was_ws {
             ws_handler.on_close(conn_id);
