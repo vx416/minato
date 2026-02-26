@@ -66,8 +66,8 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
 }
 
 /// Connect a tungstenite client and perform N ping/pong round-trips.
-fn ws_ping_pong(addr: std::net::SocketAddr, n: usize) {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+/// Uses an existing tokio runtime to avoid per-iteration overhead.
+fn ws_ping_pong(rt: &tokio::runtime::Runtime, addr: std::net::SocketAddr, n: usize) {
     rt.block_on(async move {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::connect_async;
@@ -175,7 +175,7 @@ fn start_minato_echo_server() -> std::net::SocketAddr {
     }
 
     // Give the server time to start
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    std::thread::sleep(std::time::Duration::from_millis(200));
     addr
 }
 
@@ -187,10 +187,13 @@ fn bench_ws_pingpong(c: &mut Criterion) {
     let mut group = c.benchmark_group("ws_pingpong");
     let n_messages: usize = 100;
 
+    // Create a shared tokio runtime for the client side (avoids per-iteration overhead)
+    let rt = tokio::runtime::Runtime::new().unwrap();
+
     // Axum (epoll/tokio) benchmark — works on all platforms
     let axum_addr = start_axum_echo_server();
     group.bench_function("axum_echo", |b| {
-        b.iter(|| ws_ping_pong(axum_addr, n_messages));
+        b.iter(|| ws_ping_pong(&rt, axum_addr, n_messages));
     });
 
     // minato (io_uring) benchmark — Linux only
@@ -198,7 +201,7 @@ fn bench_ws_pingpong(c: &mut Criterion) {
     {
         let minato_addr = start_minato_echo_server();
         group.bench_function("minato_echo", |b| {
-            b.iter(|| ws_ping_pong(minato_addr, n_messages));
+            b.iter(|| ws_ping_pong(&rt, minato_addr, n_messages));
         });
     }
 
