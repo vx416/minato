@@ -73,13 +73,22 @@ fn ws_ping_pong(rt: &tokio::runtime::Runtime, addr: std::net::SocketAddr, n: usi
         use tokio_tungstenite::connect_async;
 
         let url = format!("ws://{}/", addr);
-        let (mut ws_stream, _) = connect_async(&url).await.expect("Failed to connect");
+        let (mut ws_stream, _) = connect_async(&url)
+            .await
+            .unwrap_or_else(|e| panic!("Failed to connect to {}: {}", url, e));
 
         for i in 0..n {
             let msg = tungstenite::Message::Text(format!("ping-{}", i));
-            ws_stream.send(msg).await.unwrap();
-            let reply = ws_stream.next().await.unwrap().unwrap();
-            assert!(reply.is_text(), "Expected text reply");
+            ws_stream
+                .send(msg)
+                .await
+                .unwrap_or_else(|e| panic!("Failed to send message {}: {}", i, e));
+            let reply = ws_stream
+                .next()
+                .await
+                .unwrap_or_else(|| panic!("Stream ended unexpectedly at message {}", i))
+                .unwrap_or_else(|e| panic!("Error reading reply {}: {}", i, e));
+            assert!(reply.is_text(), "Expected text reply, got {:?}", reply);
         }
 
         // Close gracefully
