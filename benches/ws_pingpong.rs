@@ -65,38 +65,33 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
     addr
 }
 
-/// Connect a tungstenite client and perform N ping/pong round-trips.
-/// Uses an existing tokio runtime to avoid per-iteration overhead.
-fn ws_ping_pong(rt: &tokio::runtime::Runtime, addr: std::net::SocketAddr, n: usize) {
+/// Connect a tungstenite client, return split (sink, stream) for reuse across iterations.
+fn ws_connect(
+    rt: &tokio::runtime::Runtime,
+    addr: std::net::SocketAddr,
+) -> (
+    futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        tungstenite::Message,
+    >,
+    futures_util::stream::SplitStream<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    >,
+) {
     rt.block_on(async move {
-        use futures_util::{SinkExt, StreamExt};
+        use futures_util::StreamExt;
         use tokio_tungstenite::connect_async;
 
         let url = format!("ws://{}/", addr);
-        let (mut ws_stream, _) = connect_async(&url)
+        let (ws_stream, _) = connect_async(&url)
             .await
             .unwrap_or_else(|e| panic!("Failed to connect to {}: {}", url, e));
-
-        for i in 0..n {
-            let msg = tungstenite::Message::Text(format!("ping-{}", i));
-            ws_stream
-                .send(msg)
-                .await
-                .unwrap_or_else(|e| panic!("Failed to send message {}: {}", i, e));
-            let reply = ws_stream
-                .next()
-                .await
-                .unwrap_or_else(|| panic!("Stream ended unexpectedly at message {}", i))
-                .unwrap_or_else(|e| panic!("Error reading reply {}: {}", i, e));
-            assert!(reply.is_text(), "Expected text reply, got {:?}", reply);
-        }
-
-        // Close gracefully
-        ws_stream
-            .send(tungstenite::Message::Close(None))
-            .await
-            .ok();
-    });
+        ws_stream.split()
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -222,16 +217,36 @@ fn bench_ws_pingpong(c: &mut Criterion) {
 
     // Axum (epoll/tokio) benchmark — works on all platforms
     let axum_addr = start_axum_echo_server();
+    let (mut axum_sink, mut axum_stream) = ws_connect(&rt, axum_addr);
     group.bench_function("axum_echo", |b| {
-        b.iter(|| ws_ping_pong(&rt, axum_addr, n_messages));
+        b.iter(|| {
+            rt.block_on(async {
+                use futures_util::{SinkExt, StreamExt};
+                for i in 0..n_messages {
+                    let msg = tungstenite::Message::Text(format!("ping-{}", i));
+                    axum_sink.send(msg).await.unwrap();
+                    let _reply = axum_stream.next().await.unwrap().unwrap();
+                }
+            });
+        });
     });
 
     // minato (io_uring) benchmark — Linux only
     #[cfg(target_os = "linux")]
     {
         let minato_addr = start_minato_echo_server();
+        let (mut minato_sink, mut minato_stream) = ws_connect(&rt, minato_addr);
         group.bench_function("minato_echo", |b| {
-            b.iter(|| ws_ping_pong(&rt, minato_addr, n_messages));
+            b.iter(|| {
+                rt.block_on(async {
+                    use futures_util::{SinkExt, StreamExt};
+                    for i in 0..n_messages {
+                        let msg = tungstenite::Message::Text(format!("ping-{}", i));
+                        minato_sink.send(msg).await.unwrap();
+                        let _reply = minato_stream.next().await.unwrap().unwrap();
+                    }
+                });
+            });
         });
     }
 
