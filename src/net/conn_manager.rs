@@ -5,6 +5,8 @@ use super::handler::{HttpAction, HttpHandler, WsHandler, WsSender};
 #[cfg(target_os = "linux")]
 use crate::protocol::ws::encode_ws_frame;
 #[cfg(target_os = "linux")]
+use crate::queue::MpscQueue;
+#[cfg(target_os = "linux")]
 use crate::runtime::io_uring::{IoUringConfig, IoUringRuntime, OpContext, OpType};
 #[cfg(target_os = "linux")]
 use slab::Slab;
@@ -15,15 +17,15 @@ use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use websocket_codec::Message;
 
-/// Shared pending-writes queue type: (conn_id, data_bytes)
+/// Shared pending-writes queue: (conn_id, data_bytes).
 #[cfg(target_os = "linux")]
-pub type PendingWrites = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
+pub type PendingWrites = Arc<dyn MpscQueue<(usize, Vec<u8>)>>;
 
-/// WsSender implementation that encodes WS frames and pushes to the shared queue
+/// WsSender implementation that encodes WS frames and pushes to the lock-free ring buffer
 #[cfg(target_os = "linux")]
 pub struct WsSenderImpl {
     id: usize,
@@ -34,14 +36,14 @@ pub struct WsSenderImpl {
 impl WsSender for WsSenderImpl {
     fn send(&self, message: &Message) {
         let encoded = encode_ws_frame(message);
-        self.pending_writes.lock().unwrap().push((self.id, encoded));
+        self.pending_writes.push(self.id, (self.id, encoded));
     }
 
     fn close(&self) {
         use crate::protocol::ws::close_message;
         let close = close_message(Some(1000), "");
         let encoded = encode_ws_frame(&close);
-        self.pending_writes.lock().unwrap().push((self.id, encoded));
+        self.pending_writes.push(self.id, (self.id, encoded));
     }
 
     fn conn_id(&self) -> usize {
@@ -64,6 +66,7 @@ impl ConnManager {
     pub fn new(
         io_uring_config: IoUringConfig,
         tcp_listener: std::net::TcpListener,
+        pending_writes: PendingWrites,
     ) -> io::Result<Self> {
         let io_uring_runtime = IoUringRuntime::with_config(io_uring_config)?;
         Ok(ConnManager {
@@ -71,7 +74,7 @@ impl ConnManager {
             io_uring_runtime,
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
-            pending_writes: Arc::new(Mutex::new(Vec::new())),
+            pending_writes,
             next_generation: 1,
         })
     }
@@ -357,11 +360,10 @@ impl ConnManager {
         self.io_uring_runtime.submit_op(fd, op_ctx, 0)
     }
 
-    /// Drain the shared pending-writes queue and submit all writes to io_uring
+    /// Drain pending writes from the shared queue and submit them to io_uring.
     fn drain_pending_writes(&mut self) {
-        let writes: Vec<(usize, Vec<u8>)> =
-            self.pending_writes.lock().unwrap().drain(..).collect();
-
+        let mut writes = Vec::new();
+        self.pending_writes.drain_to(-1, &mut writes);
         for (conn_id, data) in writes {
             if self.connections.contains(conn_id) {
                 if let Err(e) = self.submit_write(conn_id, data) {
@@ -462,7 +464,11 @@ mod tests {
             ..IoUringConfig::default()
         };
         let mut manager =
-            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+            ConnManager::new(
+                config,
+                listener,
+                Arc::new(crate::queue::RingBuffer::new(4096)),
+            ).expect("Failed to create ConnManager");
 
         let http_handler = TestHttpHandler;
         let ws_handler = TestWsHandler::new();
@@ -518,7 +524,11 @@ mod tests {
             ..IoUringConfig::default()
         };
         let mut manager =
-            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+            ConnManager::new(
+                config,
+                listener,
+                Arc::new(crate::queue::RingBuffer::new(4096)),
+            ).expect("Failed to create ConnManager");
 
         let http_handler = TestHttpHandler;
         let ws_handler = TestWsHandler::new();

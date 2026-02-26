@@ -1,0 +1,462 @@
+//! Lock-free MPSC ring buffer inspired by MySQL InnoDB's redo log buffer.
+//!
+//! Design:
+//!   - Multiple writers atomically reserve slots via `fetch_add` on `write_sn`.
+//!   - Each slot has a 3-state lifecycle: `EMPTY` (0) → `WRITING` (1) → `READY` (2).
+//!   - Writers copy data into their reserved slot (WRITING), then mark it `READY`.
+//!   - A single reader (consumer) scans from `read_sn` forward, consuming
+//!     contiguous `READY` slots. It stops at the first non-`READY` slot (gap),
+//!     preserving global FIFO order — identical to MySQL's `log_writer` thread
+//!     scanning the `recent_written` link buffer.
+//!   - Back-pressure: writers spin-yield until `sn - read_sn < capacity`,
+//!     ensuring they never lap the reader (same as MySQL's log buffer window).
+//!
+//! The buffer is generic over the element type `T`.
+
+use super::MpscQueue;
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+
+const EMPTY: u8 = 0;
+const WRITING: u8 = 1;
+const READY: u8 = 2;
+
+struct Slot<T> {
+    status: AtomicU8,
+    value: UnsafeCell<Option<T>>,
+}
+
+/// Lock-free MPSC ring buffer.
+///
+/// - `push`: called by multiple writer threads (producers).
+/// - `drain`: called by exactly one reader thread (consumer).
+pub struct RingBuffer<T> {
+    slots: Box<[Slot<T>]>,
+    /// Buffer capacity (= concurrent window size). Always a power of two.
+    capacity: u64,
+    /// Monotonically increasing write sequence number.
+    /// Writers `fetch_add(1)` to reserve a slot.
+    write_sn: AtomicU64,
+    /// Contiguous completion frontier, advanced by the single reader.
+    /// All slots with sn < read_sn have been consumed.
+    /// Writers check `write_sn - read_sn < capacity` for back-pressure.
+    read_sn: AtomicU64,
+}
+
+unsafe impl<T: Send> Send for RingBuffer<T> {}
+unsafe impl<T: Send> Sync for RingBuffer<T> {}
+
+impl<T> RingBuffer<T> {
+    /// Create a new ring buffer.
+    ///
+    /// `min_capacity` is the concurrent window size — the maximum number of
+    /// in-flight items between writers and the reader. Rounded up to the next
+    /// power of two.
+    pub fn new(min_capacity: usize) -> Self {
+        let capacity = min_capacity.next_power_of_two().max(2) as u64;
+
+        let mut slots = Vec::with_capacity(capacity as usize);
+        for _ in 0..capacity {
+            slots.push(Slot {
+                status: AtomicU8::new(EMPTY),
+                value: UnsafeCell::new(None),
+            });
+        }
+
+        RingBuffer {
+            slots: slots.into_boxed_slice(),
+            capacity,
+            write_sn: AtomicU64::new(0),
+            read_sn: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    fn mask(&self) -> u64 {
+        self.capacity - 1
+    }
+
+    /// Push a value into the ring buffer.
+    ///
+    /// Lock-free. Multiple threads may call `push` concurrently.
+    /// If the concurrent window is full, spins until the reader advances.
+    pub fn push(&self, value: T) {
+        // 1. Reserve a slot atomically.
+        let sn = self.write_sn.fetch_add(1, Ordering::Relaxed);
+        let idx = (sn & self.mask()) as usize;
+
+        // 2. Back-pressure: wait until within the concurrent window.
+        //    Ensures we don't lap the reader: write_sn - read_sn < capacity.
+        let mut spin = 0u32;
+        while sn.wrapping_sub(self.read_sn.load(Ordering::Acquire)) >= self.capacity {
+            backoff(spin);
+            spin = spin.saturating_add(1);
+        }
+
+        // 3. Mark slot as WRITING — signals to the reader that this slot is in use.
+        self.slots[idx].status.store(WRITING, Ordering::Relaxed);
+
+        // 4. Write data into the slot.
+        // SAFETY: We have exclusive access to this slot:
+        //   - Unique sn via fetch_add means no other writer targets this idx.
+        //   - Window check guarantees the reader has consumed past this slot.
+        unsafe {
+            *self.slots[idx].value.get() = Some(value);
+        }
+
+        // 5. Mark slot as READY, making it visible to the reader.
+        //    Release ordering ensures the data write is visible before the
+        //    reader sees READY.
+        self.slots[idx].status.store(READY, Ordering::Release);
+    }
+
+    /// Drain all contiguous completed slots from the read frontier.
+    ///
+    /// **Must be called from a single reader thread.**
+    ///
+    /// Scans from `read_sn`, stopping at the first non-READY slot (gap
+    /// where a writer hasn't finished yet). This is identical to MySQL's
+    /// `log_writer` thread scanning `recent_written`.
+    pub fn drain(&self) -> RingBufferDrain<'_, T> {
+        RingBufferDrain { ring: self }
+    }
+
+    /// Returns `true` if no items are ready to be consumed.
+    pub fn is_empty(&self) -> bool {
+        let rsn = self.read_sn.load(Ordering::Relaxed);
+        let wsn = self.write_sn.load(Ordering::Relaxed);
+        if rsn == wsn {
+            return true;
+        }
+        let idx = (rsn & self.mask()) as usize;
+        self.slots[idx].status.load(Ordering::Acquire) != READY
+    }
+
+    /// Number of reserved but unconsumed items (includes in-flight writes).
+    pub fn len(&self) -> usize {
+        let rsn = self.read_sn.load(Ordering::Relaxed);
+        let wsn = self.write_sn.load(Ordering::Relaxed);
+        wsn.wrapping_sub(rsn) as usize
+    }
+
+    /// The concurrent window size (always a power of two).
+    pub fn capacity(&self) -> usize {
+        self.capacity as usize
+    }
+}
+
+/// Iterator returned by [`RingBuffer::drain`].
+///
+/// Consumes contiguous READY slots, stopping at the first gap.
+pub struct RingBufferDrain<'a, T> {
+    ring: &'a RingBuffer<T>,
+}
+
+impl<T> Iterator for RingBufferDrain<'_, T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<T> {
+        let rsn = self.ring.read_sn.load(Ordering::Relaxed);
+        let wsn = self.ring.write_sn.load(Ordering::Relaxed);
+
+        if rsn == wsn {
+            return None; // buffer empty
+        }
+
+        let idx = (rsn & self.ring.mask()) as usize;
+        let status = self.ring.slots[idx].status.load(Ordering::Acquire);
+
+        if status != READY {
+            return None; // gap — writer still writing, stop here
+        }
+
+        // SAFETY: status == READY means the writer is done. We are the sole reader.
+        let value = unsafe { (*self.ring.slots[idx].value.get()).take() };
+
+        // Reset slot for reuse.
+        self.ring.slots[idx].status.store(EMPTY, Ordering::Release);
+
+        // Advance read frontier. The Release here pairs with writers'
+        // Acquire on read_sn for back-pressure.
+        self.ring.read_sn.store(rsn + 1, Ordering::Release);
+
+        value
+    }
+}
+
+impl<T: Send> MpscQueue<T> for RingBuffer<T> {
+    fn push(&self, _key: usize, value: T) {
+        self.push(value);
+    }
+
+    fn drain_to(&self, _partition: isize, out: &mut Vec<T>) {
+        out.extend(self.drain());
+    }
+}
+
+#[inline]
+fn backoff(spin: u32) {
+    if spin < 6 {
+        for _ in 0..(1 << spin) {
+            std::hint::spin_loop();
+        }
+    } else {
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn single_thread_push_drain() {
+        let rb = RingBuffer::new(4);
+        rb.push(10);
+        rb.push(20);
+        rb.push(30);
+
+        let items: Vec<_> = rb.drain().collect();
+        assert_eq!(items, vec![10, 20, 30]);
+
+        assert!(rb.drain().next().is_none());
+    }
+
+    #[test]
+    fn wraps_around() {
+        let rb = RingBuffer::new(4);
+
+        for round in 0..3 {
+            let base = round * 4;
+            rb.push(base);
+            rb.push(base + 1);
+            rb.push(base + 2);
+            rb.push(base + 3);
+
+            let items: Vec<_> = rb.drain().collect();
+            assert_eq!(items, vec![base, base + 1, base + 2, base + 3]);
+        }
+    }
+
+    #[test]
+    fn concurrent_writers_single_reader() {
+        let rb = Arc::new(RingBuffer::new(1024));
+        let n_writers = 8;
+        let n_per_writer = 1000;
+
+        let mut handles = Vec::new();
+        for writer_id in 0..n_writers {
+            let rb = Arc::clone(&rb);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..n_per_writer {
+                    rb.push((writer_id, i));
+                }
+            }));
+        }
+
+        let mut collected = Vec::new();
+        let total = n_writers * n_per_writer;
+
+        while collected.len() < total {
+            collected.extend(rb.drain());
+            if collected.len() < total {
+                std::thread::yield_now();
+            }
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert_eq!(collected.len(), total);
+
+        // Per-writer FIFO: since same-thread pushes get increasing sn values,
+        // and drain emits in sn order, per-writer ordering is preserved.
+        let mut per_writer: Vec<Vec<usize>> = vec![Vec::new(); n_writers];
+        for (writer_id, i) in &collected {
+            per_writer[*writer_id].push(*i);
+        }
+        for (writer_id, seq) in per_writer.iter().enumerate() {
+            assert_eq!(seq.len(), n_per_writer, "writer {} missing items", writer_id);
+            for w in seq.windows(2) {
+                assert!(
+                    w[0] < w[1],
+                    "writer {} out of order: {} >= {}",
+                    writer_id,
+                    w[0],
+                    w[1],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn back_pressure_full_window() {
+        let rb = Arc::new(RingBuffer::new(4));
+
+        rb.push(1);
+        rb.push(2);
+        rb.push(3);
+        rb.push(4);
+
+        // Window is full. Next push blocks until reader drains.
+        let rb2 = Arc::clone(&rb);
+        let handle = std::thread::spawn(move || {
+            rb2.push(5);
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(10));
+
+        let first = rb.drain().next();
+        assert_eq!(first, Some(1));
+
+        handle.join().unwrap();
+
+        let rest: Vec<_> = rb.drain().collect();
+        assert_eq!(rest, vec![2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn drain_stops_at_gap() {
+        use std::sync::Barrier;
+
+        let rb = Arc::new(RingBuffer::new(64));
+
+        // Push one complete item
+        rb.push(1);
+
+        // Reserve slot 1 but don't mark it READY
+        let barrier = Arc::new(Barrier::new(2));
+        let rb2 = Arc::clone(&rb);
+        let barrier2 = Arc::clone(&barrier);
+        let handle = std::thread::spawn(move || {
+            // Reserve slot
+            let sn = rb2.write_sn.fetch_add(1, Ordering::Relaxed);
+            let idx = (sn & rb2.mask()) as usize;
+
+            // Write data but don't set READY → gap (stays at WRITING)
+            rb2.slots[idx].status.store(WRITING, Ordering::Relaxed);
+            unsafe {
+                *rb2.slots[idx].value.get() = Some(2);
+            }
+
+            // Signal: "I've reserved but not completed"
+            barrier2.wait();
+            // Wait for main thread to attempt drain
+            barrier2.wait();
+
+            // Now mark READY
+            rb2.slots[idx].status.store(READY, Ordering::Release);
+        });
+
+        barrier.wait();
+
+        // Drain should only get item 1, stopping at the gap
+        let items: Vec<_> = rb.drain().collect();
+        assert_eq!(items, vec![1]);
+
+        barrier.wait();
+        handle.join().unwrap();
+
+        // Now drain should get item 2
+        let items: Vec<_> = rb.drain().collect();
+        assert_eq!(items, vec![2]);
+    }
+
+    #[test]
+    fn capacity_rounds_up() {
+        let rb = RingBuffer::<i32>::new(3);
+        assert_eq!(rb.capacity(), 4);
+
+        let rb = RingBuffer::<i32>::new(1);
+        assert_eq!(rb.capacity(), 2);
+
+        let rb = RingBuffer::<i32>::new(8);
+        assert_eq!(rb.capacity(), 8);
+    }
+
+    #[test]
+    fn small_window_high_contention() {
+        // Small window forces frequent back-pressure under contention.
+        let rb = Arc::new(RingBuffer::new(16));
+        let n_writers = 4;
+        let n_per_writer = 5_000;
+
+        let mut handles = Vec::new();
+        for writer_id in 0..n_writers {
+            let rb = Arc::clone(&rb);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..n_per_writer {
+                    rb.push((writer_id, i));
+                }
+            }));
+        }
+
+        let total = n_writers * n_per_writer;
+        let mut collected = Vec::with_capacity(total);
+
+        while collected.len() < total {
+            collected.extend(rb.drain());
+            if collected.len() < total {
+                std::thread::yield_now();
+            }
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert_eq!(collected.len(), total);
+
+        // Verify per-writer FIFO
+        let mut per_writer: Vec<Vec<usize>> = vec![Vec::new(); n_writers];
+        for (wid, i) in &collected {
+            per_writer[*wid].push(*i);
+        }
+        for (wid, seq) in per_writer.iter().enumerate() {
+            assert_eq!(seq.len(), n_per_writer, "writer {} missing items", wid);
+            for w in seq.windows(2) {
+                assert!(w[0] < w[1], "writer {} out of order: {} >= {}", wid, w[0], w[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn stress_test() {
+        let rb = Arc::new(RingBuffer::new(256));
+        let n_writers = 4;
+        let n_per_writer = 50_000;
+
+        let mut handles = Vec::new();
+        for w in 0..n_writers {
+            let rb = Arc::clone(&rb);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..n_per_writer {
+                    rb.push(w * n_per_writer + i);
+                }
+            }));
+        }
+
+        let total = n_writers * n_per_writer;
+        let mut collected = Vec::with_capacity(total);
+
+        while collected.len() < total {
+            collected.extend(rb.drain());
+            if collected.len() < total {
+                std::hint::spin_loop();
+            }
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert_eq!(collected.len(), total);
+
+        let mut sorted = collected.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), total);
+    }
+}
