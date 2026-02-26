@@ -1,0 +1,147 @@
+use bytes::BytesMut;
+use websocket_codec::{Message, MessageCodec, Opcode};
+use tokio_util::codec::Decoder;
+
+/// WebSocket 解析錯誤
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsParseError {
+    Incomplete,
+    InvalidFrame,
+    IoError(String),
+}
+
+/// WebSocket 解析結果
+pub type WsParseResult = Result<(Message, usize), WsParseError>;
+
+/// 使用 websocket-codec 解析 WebSocket frame
+pub fn parse_ws_frame(buffer: &[u8]) -> WsParseResult {
+    let mut buf = BytesMut::from(buffer);
+    let original_len = buf.len();
+    let mut codec = MessageCodec::server();
+
+    match codec.decode(&mut buf) {
+        Ok(Some(message)) => {
+            let consumed = original_len - buf.len();
+            Ok((message, consumed))
+        }
+        Ok(None) => Err(WsParseError::Incomplete),
+        Err(e) => Err(WsParseError::IoError(e.to_string())),
+    }
+}
+
+/// 將 Message 編碼為 bytes (server 發送)
+pub fn encode_ws_frame(message: &Message) -> Vec<u8> {
+    use tokio_util::codec::Encoder;
+    let mut codec = MessageCodec::server();
+    let mut buf = BytesMut::new();
+    codec.encode(message.clone(), &mut buf).unwrap();
+    buf.to_vec()
+}
+
+/// 建立 text message
+pub fn text_message(data: &str) -> Message {
+    Message::text(data)
+}
+
+/// 建立 binary message
+pub fn binary_message(data: Vec<u8>) -> Message {
+    Message::binary(data)
+}
+
+/// 建立 close message
+pub fn close_message(code: Option<u16>, reason: &str) -> Message {
+    match code {
+        Some(c) => Message::close(Some((c, reason.to_string()))),
+        None => Message::close(None),
+    }
+}
+
+/// 建立 ping message
+pub fn ping_message(data: Vec<u8>) -> Message {
+    Message::ping(data)
+}
+
+/// 建立 pong message
+pub fn pong_message(data: Vec<u8>) -> Message {
+    Message::pong(data)
+}
+
+/// 檢查是否為 control frame
+pub fn is_control_frame(message: &Message) -> bool {
+    matches!(
+        message.opcode(),
+        Opcode::Close | Opcode::Ping | Opcode::Pong
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_unmasked_text_frame() {
+        // FIN=1, Opcode=1 (text), Mask=0, Len=5, "Hello"
+        let frame = [0x81, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f];
+        let result = parse_ws_frame(&frame);
+        assert!(result.is_ok());
+
+        let (msg, consumed) = result.unwrap();
+        assert_eq!(msg.opcode(), Opcode::Text);
+        assert_eq!(msg.data().as_ref(), b"Hello");
+        assert_eq!(consumed, 7);
+    }
+
+    #[test]
+    fn test_parse_masked_text_frame() {
+        // FIN=1, Opcode=1 (text), Mask=1, Len=5, MaskKey=[0x37,0xfa,0x21,0x3d], "Hello" masked
+        let mut frame = vec![0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d];
+        let payload = b"Hello";
+        let mask_key = [0x37, 0xfa, 0x21, 0x3d];
+        for (i, &byte) in payload.iter().enumerate() {
+            frame.push(byte ^ mask_key[i % 4]);
+        }
+
+        let result = parse_ws_frame(&frame);
+        assert!(result.is_ok());
+
+        let (msg, consumed) = result.unwrap();
+        assert_eq!(msg.opcode(), Opcode::Text);
+        assert_eq!(msg.data().as_ref(), b"Hello");
+        assert_eq!(consumed, frame.len());
+    }
+
+    #[test]
+    fn test_parse_ping_frame() {
+        // FIN=1, Opcode=9 (ping), Mask=0, Len=4, "ping"
+        let frame = [0x89, 0x04, 0x70, 0x69, 0x6e, 0x67];
+        let result = parse_ws_frame(&frame);
+        assert!(result.is_ok());
+
+        let (msg, _) = result.unwrap();
+        assert_eq!(msg.opcode(), Opcode::Ping);
+        assert_eq!(msg.data().as_ref(), b"ping");
+    }
+
+    #[test]
+    fn test_incomplete_frame() {
+        let frame = [0x81, 0x05, 0x48]; // 缺少 payload
+        let result = parse_ws_frame(&frame);
+        assert_eq!(result, Err(WsParseError::Incomplete));
+    }
+
+    #[test]
+    fn test_encode_text_frame() {
+        let msg = text_message("Hello");
+        let encoded = encode_ws_frame(&msg);
+        assert_eq!(encoded, vec![0x81, 0x05, 0x48, 0x65, 0x6c, 0x6c, 0x6f]);
+    }
+
+    #[test]
+    fn test_is_control_frame() {
+        assert!(is_control_frame(&ping_message(vec![])));
+        assert!(is_control_frame(&pong_message(vec![])));
+        assert!(is_control_frame(&close_message(None, "")));
+        assert!(!is_control_frame(&text_message("hello")));
+        assert!(!is_control_frame(&binary_message(vec![1, 2, 3])));
+    }
+}

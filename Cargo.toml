@@ -1,0 +1,16 @@
+[package]
+name = "minato"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+socket2 = "0.5"
+libc = "0.2"
+slab = "0.4.11"
+httparse = "1.9"
+websocket-codec = "0.5"
+bytes = "1"
+tokio-util = { version = "0.7", features = ["codec"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+io-uring = "0.7"

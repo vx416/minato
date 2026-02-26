@@ -1,0 +1,436 @@
+ INFO global: Vagrant version: 2.4.8
+ INFO global: Ruby version: 3.3.8
+ INFO global: RubyGems version: 3.5.22
+ INFO global: VAGRANT_INSTALLER_EMBEDDED_DIR="/opt/vagrant/embedded"
+ INFO global: VAGRANT_INSTALLER_ENV="1"
+ INFO global: VAGRANT_INSTALLER_VERSION="2"
+ INFO global: VAGRANT_EXECUTABLE="/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/bin/vagrant"
+ INFO global: VAGRANT_LOG="debug"
+DEBUG global: vagrant ssl helper found for loading ssl providers
+DEBUG global: ssl providers successfully loaded
+ WARN global: resolv replacement has not been enabled!
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/synced_folders/nfs/plugin.rb
+ INFO manager: Registered plugin: NFS synced folders
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/synced_folders/rsync/plugin.rb
+ INFO manager: Registered plugin: RSync synced folders
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/synced_folders/smb/plugin.rb
+ INFO manager: Registered plugin: SMB synced folders
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/kernel_v2/plugin.rb
+ INFO manager: Registered plugin: kernel
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/pushes/ftp/plugin.rb
+ INFO manager: Registered plugin: ftp
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/pushes/noop/plugin.rb
+ INFO manager: Registered plugin: noop
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/pushes/heroku/plugin.rb
+ INFO manager: Registered plugin: heroku
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/pushes/local-exec/plugin.rb
+ INFO manager: Registered plugin: local-exec
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/pushes/atlas/plugin.rb
+ INFO manager: Registered plugin: atlas
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/providers/docker/plugin.rb
+ INFO manager: Registered plugin: docker-provider
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/providers/hyperv/plugin.rb
+ INFO manager: Registered plugin: Hyper-V provider
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/providers/virtualbox/plugin.rb
+ INFO manager: Registered plugin: VirtualBox provider
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/kernel_v1/plugin.rb
+ INFO manager: Registered plugin: kernel
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/podman/plugin.rb
+ INFO manager: Registered plugin: podman
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/docker/plugin.rb
+ INFO manager: Registered plugin: docker
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/file/plugin.rb
+ INFO manager: Registered plugin: file
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/shell/plugin.rb
+ INFO manager: Registered plugin: shell
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/chef/plugin.rb
+ INFO manager: Registered plugin: chef
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/ansible/plugin.rb
+ INFO manager: Registered plugin: ansible
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/container/plugin.rb
+ INFO manager: Registered plugin: container
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/salt/plugin.rb
+ INFO manager: Registered plugin: salt
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/cfengine/plugin.rb
+ INFO manager: Registered plugin: CFEngine Provisioner
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/provisioners/puppet/plugin.rb
+ INFO manager: Registered plugin: puppet
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/provision/plugin.rb
+ INFO manager: Registered plugin: provision command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/destroy/plugin.rb
+ INFO manager: Registered plugin: destroy command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/init/plugin.rb
+ INFO manager: Registered plugin: init command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/snapshot/plugin.rb
+ INFO manager: Registered plugin: snapshot command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/validate/plugin.rb
+ INFO manager: Registered plugin: validate command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/box/plugin.rb
+ INFO manager: Registered plugin: box command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/autocomplete/plugin.rb
+ INFO manager: Registered plugin: autocomplete command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/winrm/plugin.rb
+ INFO manager: Registered plugin: winrm command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/resume/plugin.rb
+ INFO manager: Registered plugin: resume command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/suspend/plugin.rb
+ INFO manager: Registered plugin: suspend command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/plugin/plugin.rb
+ INFO manager: Registered plugin: plugin command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/halt/plugin.rb
+ INFO manager: Registered plugin: halt command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/provider/plugin.rb
+ INFO manager: Registered plugin: provider command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/rdp/plugin.rb
+ INFO manager: Registered plugin: rdp command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/status/plugin.rb
+ INFO manager: Registered plugin: status command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/ssh_config/plugin.rb
+ INFO manager: Registered plugin: ssh-config command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/winrm_config/plugin.rb
+ INFO manager: Registered plugin: winrm-config command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/reload/plugin.rb
+ INFO manager: Registered plugin: reload command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/powershell/plugin.rb
+ INFO manager: Registered plugin: powershell command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/cap/plugin.rb
+ INFO manager: Registered plugin: cap command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/push/plugin.rb
+ INFO manager: Registered plugin: push command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/list-commands/plugin.rb
+ INFO manager: Registered plugin: list-commands command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/ssh/plugin.rb
+ INFO manager: Registered plugin: ssh command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/version/plugin.rb
+ INFO manager: Registered plugin: version command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/up/plugin.rb
+ INFO manager: Registered plugin: up command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/cloud/plugin.rb
+ INFO manager: Registered plugin: vagrant-cloud
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/global-status/plugin.rb
+ INFO manager: Registered plugin: global-status command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/port/plugin.rb
+ INFO manager: Registered plugin: port command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/login/plugin.rb
+ INFO manager: Registered plugin: vagrant-login
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/package/plugin.rb
+ INFO manager: Registered plugin: package command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/help/plugin.rb
+ INFO manager: Registered plugin: help command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/upload/plugin.rb
+ INFO manager: Registered plugin: upload command
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/slackware/plugin.rb
+ INFO manager: Registered plugin: Slackware host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/bsd/plugin.rb
+ INFO manager: Registered plugin: BSD host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/freebsd/plugin.rb
+ INFO manager: Registered plugin: FreeBSD host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/null/plugin.rb
+ INFO manager: Registered plugin: null host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/void/plugin.rb
+ INFO manager: Registered plugin: Void host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/linux/plugin.rb
+ INFO manager: Registered plugin: Linux host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/arch/plugin.rb
+ INFO manager: Registered plugin: Arch host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/darwin/plugin.rb
+ INFO manager: Registered plugin: Mac OS X host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/windows/plugin.rb
+ INFO manager: Registered plugin: Windows host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/redhat/plugin.rb
+ INFO manager: Registered plugin: Red Hat Enterprise Linux host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/gentoo/plugin.rb
+ INFO manager: Registered plugin: Gentoo host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/suse/plugin.rb
+ INFO manager: Registered plugin: SUSE host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/hosts/alt/plugin.rb
+ INFO manager: Registered plugin: ALT Platform host
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/communicators/winrm/plugin.rb
+ INFO manager: Registered plugin: winrm communicator
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/communicators/winssh/plugin.rb
+ INFO manager: Registered plugin: windows ssh communicator
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/communicators/ssh/plugin.rb
+ INFO manager: Registered plugin: ssh communicator
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/communicators/none/plugin.rb
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/alpine/plugin.rb
+ INFO manager: Registered plugin: Alpine guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/solaris11/plugin.rb
+ INFO manager: Registered plugin: Solaris 11 guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/dragonflybsd/plugin.rb
+ INFO manager: Registered plugin: DragonFly BSD guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/pld/plugin.rb
+ INFO manager: Registered plugin: PLD Linux guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/amazon/plugin.rb
+ INFO manager: Registered plugin: Amazon Linux guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/mint/plugin.rb
+ INFO manager: Registered plugin: Mint guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/debian/plugin.rb
+ INFO manager: Registered plugin: Debian guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/rocky/plugin.rb
+ INFO manager: Registered plugin: Rocky guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/slackware/plugin.rb
+ INFO manager: Registered plugin: Slackware guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/centos/plugin.rb
+ INFO manager: Registered plugin: CentOS guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/esxi/plugin.rb
+ INFO manager: Registered plugin: ESXi guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/netbsd/plugin.rb
+ INFO manager: Registered plugin: NetBSD guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/omnios/plugin.rb
+ INFO manager: Registered plugin: OmniOS guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/alma/plugin.rb
+ INFO manager: Registered plugin: Alma guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/bsd/plugin.rb
+ INFO manager: Registered plugin: BSD-based guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/haiku/plugin.rb
+ INFO manager: Registered plugin: Haiku guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/fedora/plugin.rb
+ INFO manager: Registered plugin: Fedora guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/tinycore/plugin.rb
+ INFO manager: Registered plugin: TinyCore Linux guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/atomic/plugin.rb
+ INFO manager: Registered plugin: Atomic Host guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/freebsd/plugin.rb
+ INFO manager: Registered plugin: FreeBSD guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/trisquel/plugin.rb
+ INFO manager: Registered plugin: Trisquel guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/smartos/plugin.rb
+ INFO manager: Registered plugin: SmartOS guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/kali/plugin.rb
+ INFO manager: Registered plugin: Kali guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/linux/plugin.rb
+ INFO manager: Registered plugin: Linux guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/arch/plugin.rb
+ INFO manager: Registered plugin: Arch guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/openbsd/plugin.rb
+ INFO manager: Registered plugin: OpenBSD guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/openwrt/plugin.rb
+ INFO manager: Registered plugin: OpenWrt guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/nixos/plugin.rb
+ INFO manager: Registered plugin: NixOS guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/photon/plugin.rb
+ INFO manager: Registered plugin: VMware Photon guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/darwin/plugin.rb
+ INFO manager: Registered plugin: Darwin guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/funtoo/plugin.rb
+ INFO manager: Registered plugin: Funtoo guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/windows/plugin.rb
+ INFO manager: Registered plugin: Windows guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/redhat/plugin.rb
+ INFO manager: Registered plugin: Red Hat Enterprise Linux guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/solaris/plugin.rb
+ INFO manager: Registered plugin: Solaris guest.
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/elementary/plugin.rb
+ INFO manager: Registered plugin: Elementary guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/gentoo/plugin.rb
+ INFO manager: Registered plugin: Gentoo guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/suse/plugin.rb
+ INFO manager: Registered plugin: SUSE guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/coreos/plugin.rb
+ INFO manager: Registered plugin: CoreOS guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/ubuntu/plugin.rb
+ INFO manager: Registered plugin: Ubuntu guest
+DEBUG global: Loading core plugin: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/guests/alt/plugin.rb
+ INFO manager: Registered plugin: ALT Platform guest
+ INFO vagrant: `vagrant` invoked: ["up", "--debug"]
+DEBUG vagrant: Creating Vagrant environment
+ INFO environment: Environment initialized (#<Vagrant::Environment:0x00000001201f5c90>)
+ INFO environment:   - cwd: /Users/mingyouxu/projects/minato
+ INFO environment: Home path: /Users/mingyouxu/.vagrant.d
+DEBUG environment: Effective local data path: /Users/mingyouxu/projects/minato/.vagrant
+ INFO environment: Local data path: /Users/mingyouxu/projects/minato/.vagrant
+DEBUG environment: Creating: /Users/mingyouxu/projects/minato/.vagrant
+DEBUG manager: Enabling localized plugins
+ INFO manager: Plugins:
+DEBUG solution_file: new solution file instance plugin_file=/Users/mingyouxu/projects/minato/.vagrant/plugins.json solution_file=/Users/mingyouxu/projects/minato/.vagrant/bundler/local.sol
+DEBUG solution_file: missing file so skipping loading
+DEBUG bundler: solution file in use for init: <Vagrant::Bundler::SolutionFile:/Users/mingyouxu/projects/minato/.vagrant/plugins.json:/Users/mingyouxu/projects/minato/.vagrant/bundler/local.sol:invalid>
+DEBUG bundler: Generating new builtin set instance.
+DEBUG bundler: Generating new plugin set instance. Skip gems - []
+DEBUG bundler: generating solution set for configured plugins
+DEBUG bundler: Current generated plugin dependency list: []
+DEBUG bundler: resolving solution from available specification set
+DEBUG bundler: solution set for configured plugins has been resolved
+DEBUG bundler: activating solution set
+DEBUG bundler: Activating solution set: []
+DEBUG solution_file: plugin file does not exist, not storing solution
+DEBUG bundler: solution set stored to - <Vagrant::Bundler::SolutionFile:/Users/mingyouxu/projects/minato/.vagrant/plugins.json:/Users/mingyouxu/projects/minato/.vagrant/bundler/local.sol:invalid>
+ INFO manager: Loading plugins...
+DEBUG manager: Enabling globalized plugins
+ INFO manager: Plugins:
+ INFO manager:   - vagrant-qemu = [installed: 0.3.12 constraint: > 0]
+DEBUG solution_file: new solution file instance plugin_file=/Users/mingyouxu/.vagrant.d/plugins.json solution_file=/Users/mingyouxu/projects/minato/.vagrant/bundler/global.sol
+DEBUG solution_file: reading solution file - /Users/mingyouxu/projects/minato/.vagrant/bundler/global.sol
+DEBUG solution_file: solution validation check CHECKSUM 421a38b7fb80039b50515ccffea7870473d2b0ce38c04d257fb4b059530ea65a <-> 421a38b7fb80039b50515ccffea7870473d2b0ce38c04d257fb4b059530ea65a VERSION 2.4.8 <-> 2.4.8
+DEBUG solution_file: loading solution dependency list
+DEBUG solution_file: solution dependency list: [#<Gem::Resolver::DependencyRequest:0x0000000120379058 @dependency=<Gem::Dependency type=:runtime name="vagrant-qemu" requirements="= 0.3.12">, @requester=nil>]
+DEBUG bundler: solution file in use for init: <Vagrant::Bundler::SolutionFile:/Users/mingyouxu/.vagrant.d/plugins.json:/Users/mingyouxu/projects/minato/.vagrant/bundler/global.sol:valid>
+DEBUG bundler: Generating new builtin set instance.
+DEBUG bundler: Generating new plugin set instance. Skip gems - []
+DEBUG bundler: loading cached solution set
+DEBUG bundler: activating solution set
+DEBUG bundler: Activating solution set: ["vagrant-qemu-0.3.12"]
+DEBUG bundler: Activating gem vagrant-qemu-0.3.12
+ INFO manager: Loading plugins...
+ INFO manager: Loading plugin `vagrant-qemu` with default require: `vagrant-qemu`
+ INFO manager: Registered plugin: QEMU
+DEBUG manager: Successfully loaded plugin `vagrant-qemu`.
+ INFO loader: Set :root = ["#<Pathname:/Users/mingyouxu/projects/minato/Vagrantfile>"]
+DEBUG loader: Populating proc cache for #<Pathname:/Users/mingyouxu/projects/minato/Vagrantfile>
+DEBUG loader: Load procs for pathname: /Users/mingyouxu/projects/minato/Vagrantfile
+ INFO loader: Loading configuration in order: [:home, :root]
+DEBUG loader: Loading from: root (evaluating)
+DEBUG loader: Configuration loaded successfully, finalizing and returning
+DEBUG push: finalizing
+ INFO base: VBoxManage path: VBoxManage
+DEBUG meta: validating LANG value for virtualbox cli commands
+ INFO subprocess: Starting process: ["/usr/bin/locale", "-a"]
+DEBUG subprocess: Command not in installer, not touching env vars.
+ INFO subprocess: Command not in installer, restoring original environment...
+DEBUG subprocess: Selecting on IO
+DEBUG subprocess: Waiting for process to exit. Remaining to timeout: 32000
+DEBUG subprocess: Exit status: 0
+DEBUG meta: list of available C locales: ["en_US.US-ASCII", "en_US.UTF-8", "C.UTF-8", "en_US.ISO8859-15", "en_US.ISO8859-1", "C", "POSIX"]
+DEBUG meta: valid variation found for LANG value: C.UTF-8
+DEBUG meta: LANG value set: "C.UTF-8"
+ INFO subprocess: Starting process: ["/usr/local/bin/VBoxManage", "--version"]
+DEBUG subprocess: Command not in installer, not touching env vars.
+ INFO subprocess: Command not in installer, restoring original environment...
+DEBUG subprocess: Selecting on IO
+DEBUG subprocess: Waiting for process to exit. Remaining to timeout: 32000
+DEBUG subprocess: Exit status: 0
+DEBUG meta: Finding driver for VirtualBox version: 7.0.8
+ INFO meta: Using VirtualBox driver: VagrantPlugins::ProviderVirtualBox::Driver::Version_7_0
+ INFO base: VBoxManage path: VBoxManage
+DEBUG environment: Initial usable provider list: [[6, :virtualbox], [5, :qemu]]
+DEBUG environment: Priority sorted usable provider list: [:virtualbox, :qemu]
+DEBUG environment: Preferred provider list: []
+DEBUG environment: Using provider `virtualbox` as it is the highest priority in the usable list.
+ INFO loader: Set "880_machine_my-ubuntu-vm" = ["[\"2\", #<Proc:0x0000000120510d58 /Users/mingyouxu/projects/minato/Vagrantfile:4>]"]
+DEBUG loader: Populating proc cache for ["2", #<Proc:0x0000000120510d58 /Users/mingyouxu/projects/minato/Vagrantfile:4>]
+ INFO loader: Loading configuration in order: [:home, :root, "880_machine_my-ubuntu-vm"]
+DEBUG loader: Loading from: root (cache)
+DEBUG loader: Loading from: 880_machine_my-ubuntu-vm (evaluating)
+DEBUG config: missing key request name=network loc=/Users/mingyouxu/projects/minato/Vagrantfile:25:in `block (2 levels) in <top (required)>'
+DEBUG provisioner: Provisioner defined: 
+DEBUG loader: Configuration loaded successfully, finalizing and returning
+DEBUG push: finalizing
+ INFO vmconfig: config class lookup for provider :qemu gave us base class: VagrantPlugins::QEMU::Config
+ WARN vagrantfile: Failed to locate perk/ubuntu-25.04-arm64 with version 20250424
+ WARN vagrantfile: Performing lookup with initial values perk/ubuntu-25.04-arm64 with version 20250424
+ INFO environment: Running hook: environment_plugins_loaded
+ INFO runner: Running action: environment_plugins_loaded #<Vagrant::Action::Builder:0x00000001205504a8>
+ INFO environment: Running hook: environment_load
+ INFO runner: Running action: environment_load #<Vagrant::Action::Builder:0x00000001207c9540>
+DEBUG checkpoint_client: starting plugin check
+ INFO cli: CLI: [] "up" []
+DEBUG checkpoint_client: plugin check complete
+DEBUG cli: Invoking command class: VagrantPlugins::CommandUp::Command []
+DEBUG checkpoint_client: no information received from checkpoint
+DEBUG command: 'Up' each target VM...
+DEBUG command: Getting target VMs for command. Arguments:
+DEBUG command:  -- names: ["my-ubuntu-vm"]
+DEBUG command:  -- options: {:provider=>nil}
+ INFO command: getting active machines
+DEBUG command: Finding machine that match name: my-ubuntu-vm
+ INFO command: Active machine found with name my-ubuntu-vm. Using provider: qemu
+ INFO environment: Getting machine: my-ubuntu-vm (qemu)
+ INFO environment: Uncached load of machine.
+ INFO loader: Set "880_machine_my-ubuntu-vm" = ["[\"2\", #<Proc:0x0000000120510d58 /Users/mingyouxu/projects/minato/Vagrantfile:4>]"]
+ INFO loader: Loading configuration in order: [:home, :root, "880_machine_my-ubuntu-vm"]
+DEBUG loader: Loading from: root (cache)
+DEBUG loader: Loading from: 880_machine_my-ubuntu-vm (cache)
+DEBUG loader: Configuration loaded successfully, finalizing and returning
+DEBUG push: finalizing
+ INFO vmconfig: config class lookup for provider :qemu gave us base class: VagrantPlugins::QEMU::Config
+ INFO box_collection: Box found: perk/ubuntu-25.04-arm64 (libvirt)
+ INFO environment: Running hook: authenticate_box_url
+ INFO host: Autodetecting host type for [#<Vagrant::Environment: /Users/mingyouxu/projects/minato>]
+DEBUG host: Trying: slackware
+DEBUG host: Trying: freebsd
+DEBUG host: Trying: void
+DEBUG host: Trying: arch
+DEBUG host: Trying: darwin
+ INFO host: Detected: darwin!
+ INFO runner: Running action: authenticate_box_url #<Vagrant::Action::Builder:0x00000001044fbac8>
+ INFO warden: Calling IN action: #<VagrantPlugins::CloudCommand::AddAuthentication:0x000000012076fa40>
+ WARN authenticate-box-url: Authentication token not found as GET parameter.
+ INFO warden: Calling OUT action: #<VagrantPlugins::CloudCommand::AddAuthentication:0x000000012076fa40>
+ INFO loader: Set :"1540_perk/ubuntu-25.04-arm64_libvirt" = ["#<Pathname:/Users/mingyouxu/.vagrant.d/boxes/perk-VAGRANTSLASH-ubuntu-25.04-arm64/20250424/arm64/libvirt/Vagrantfile>"]
+DEBUG loader: Populating proc cache for #<Pathname:/Users/mingyouxu/.vagrant.d/boxes/perk-VAGRANTSLASH-ubuntu-25.04-arm64/20250424/arm64/libvirt/Vagrantfile>
+DEBUG loader: Load procs for pathname: /Users/mingyouxu/.vagrant.d/boxes/perk-VAGRANTSLASH-ubuntu-25.04-arm64/20250424/arm64/libvirt/Vagrantfile
+ INFO loader: Loading configuration in order: [:"1540_perk/ubuntu-25.04-arm64_libvirt", :home, :root, "880_machine_my-ubuntu-vm"]
+DEBUG loader: Loading from: 1540_perk/ubuntu-25.04-arm64_libvirt (evaluating)
+DEBUG loader: Loading from: root (cache)
+DEBUG loader: Loading from: 880_machine_my-ubuntu-vm (cache)
+DEBUG loader: Configuration loaded successfully, finalizing and returning
+DEBUG push: finalizing
+ INFO vmconfig: config class lookup for provider :qemu gave us base class: VagrantPlugins::QEMU::Config
+ INFO vmconfig: looking up provider config for: :qemu
+ INFO vmconfig: provider config value that was stored: #<VagrantPlugins::QEMU::Config:0x000000012074dfd0 @ssh_host="127.0.0.1", @ssh_port=50022, @ssh_auto_correct=false, @arch="aarch64", @machine="virt,accel=hvf,highmem=on", @cpu="host", @smp="2", @memory="4096", @net_device="virtio-net-device", @drive_interface="virtio", @image_path=nil, @qemu_bin=nil, @qemu_dir="/opt/homebrew/share/qemu", @disk_resize=nil, @extra_qemu_args=[], @extra_netdev_args=nil, @extra_drive_args=nil, @control_port=nil, @debug_port=nil, @no_daemonize=false, @firmware_format="raw", @other_default=["-parallel", "null", "-monitor", "none", "-display", "none", "-vga", "none"], @extra_image_opts=nil, @__invalid_methods=#<Set: {"cpus"}>>
+ INFO machine: Initializing machine: my-ubuntu-vm
+ INFO machine:   - Provider: VagrantPlugins::QEMU::Provider
+ INFO machine:   - Box: #<Vagrant::Box:0x0000000120396720>
+ INFO machine:   - Data dir: /Users/mingyouxu/projects/minato/.vagrant/machines/my-ubuntu-vm/qemu
+ INFO machine: Calling action: read_state on provider QEMU (vq_Nzu1iga79QM)
+DEBUG environment: Attempting to acquire process-lock: machine-action-4f2fd709a56192cf1b4691aa08ffcf69
+DEBUG environment: Attempting to acquire process-lock: dotlock
+ INFO environment: Acquired process lock: dotlock
+ INFO environment: Released process lock: dotlock
+ INFO environment: Acquired process lock: machine-action-4f2fd709a56192cf1b4691aa08ffcf69
+ INFO interface: Machine: action ["read_state", "start", {:target=>:"my-ubuntu-vm"}]
+ INFO runner: Running action: machine_action_read_state #<Vagrant::Action::Builder:0x0000000120293300>
+ INFO warden: Calling IN action: #<Vagrant::Action::Builtin::ConfigValidate:0x0000000120760b30>
+ERROR warden: Error occurred: The synced folder type 'nfs' is reporting as unusable for
+your current setup. Please verify you have all the proper
+prerequisites for using this shared folder type and try again.
+ INFO warden: Beginning recovery process...
+ INFO warden: Recovery complete.
+ INFO environment: Released process lock: machine-action-4f2fd709a56192cf1b4691aa08ffcf69
+ INFO environment: Running hook: environment_unload
+ INFO runner: Running action: environment_unload #<Vagrant::Action::Builder:0x0000000120297478>
+ERROR vagrant: Vagrant experienced an error! Details:
+ERROR vagrant: #<Vagrant::Errors::SyncedFolderUnusable:"The synced folder type 'nfs' is reporting as unusable for\nyour current setup. Please verify you have all the proper\nprerequisites for using this shared folder type and try again.">
+ERROR vagrant: The synced folder type 'nfs' is reporting as unusable for
+your current setup. Please verify you have all the proper
+prerequisites for using this shared folder type and try again.
+ERROR vagrant: /opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/builtin/mixin_synced_folders.rb:149:in `block in synced_folders'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/builtin/mixin_synced_folders.rb:130:in `each'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/builtin/mixin_synced_folders.rb:130:in `synced_folders'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:635:in `synced_folders'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/kernel_v2/config/vm.rb:747:in `validate'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/config/v2/root.rb:75:in `block in validate'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/config/v2/root.rb:70:in `each'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/config/v2/root.rb:70:in `validate'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/builtin/config_validate.rb:18:in `call'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/warden.rb:38:in `call'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/builder.rb:183:in `call'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/runner.rb:104:in `block in run'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/util/busy.rb:22:in `busy'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/action/runner.rb:104:in `run'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:244:in `action_raw'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:213:in `block in action'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/environment.rb:647:in `lock'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:199:in `call'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:199:in `action'
+/Users/mingyouxu/.vagrant.d/gems/3.3.8/gems/vagrant-qemu-0.3.12/lib/vagrant-qemu/provider.rb:53:in `state'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:544:in `state'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/machine.rb:156:in `initialize'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/vagrantfile.rb:84:in `new'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/vagrantfile.rb:84:in `machine'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/environment.rb:756:in `machine'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/plugin/v2/command.rb:183:in `block in with_target_vms'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/plugin/v2/command.rb:207:in `block in with_target_vms'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/plugin/v2/command.rb:189:in `each'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/plugin/v2/command.rb:189:in `with_target_vms'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/plugins/commands/up/command.rb:88:in `execute'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/cli.rb:67:in `execute'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/lib/vagrant/environment.rb:317:in `cli'
+/opt/vagrant/embedded/gems/gems/vagrant-2.4.8/bin/vagrant:238:in `<main>'
+ INFO interface: error: The synced folder type 'nfs' is reporting as unusable for
+your current setup. Please verify you have all the proper
+prerequisites for using this shared folder type and try again.
+The synced folder type 'nfs' is reporting as unusable for
+your current setup. Please verify you have all the proper
+prerequisites for using this shared folder type and try again.
+ INFO interface: Machine: error-exit ["Vagrant::Errors::SyncedFolderUnusable", "The synced folder type 'nfs' is reporting as unusable for\nyour current setup. Please verify you have all the proper\nprerequisites for using this shared folder type and try again."]
