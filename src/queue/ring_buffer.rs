@@ -197,12 +197,21 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
         // Reset slot for reuse.
         self.ring.slots[idx].status.store(EMPTY, Ordering::Release);
 
+        // Check if writers might be blocked before advancing read_head.
+        // If write_head - read_head >= concurrent_window, at least one writer
+        // could be waiting on futex. We read write_head here (before store)
+        // to avoid a syscall on every drain when the buffer is not full.
+        let may_have_waiters =
+            wsn.wrapping_sub(rsn) >= self.ring.concurrent_window;
+
         // Advance read frontier. The Release here pairs with writers'
         // Acquire on read_head for back-pressure.
         self.ring.read_head.store(rsn + 1, Ordering::Release);
 
-        // Wake one writer that may be blocked on back-pressure.
-        wake_on_read_head(&self.ring.read_head);
+        // Only wake if writers might be blocked.
+        if may_have_waiters {
+            wake_on_read_head(&self.ring.read_head);
+        }
 
         value
     }
