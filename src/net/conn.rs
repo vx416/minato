@@ -36,10 +36,11 @@ pub struct Connection {
     pub tcp_stream: std::net::TcpStream,
     read_buffer: Vec<u8>,
     state: ConnectionState,
+    generation: u64,
 }
 
 impl Connection {
-    pub fn new_from_fd(fd: std::os::unix::io::RawFd) -> io::Result<Self> {
+    pub fn new_from_fd(fd: std::os::unix::io::RawFd, generation: u64) -> io::Result<Self> {
         use std::os::unix::io::FromRawFd;
         let tcp_stream = unsafe { std::net::TcpStream::from_raw_fd(fd) };
         tcp_stream.set_nonblocking(true)?;
@@ -47,6 +48,7 @@ impl Connection {
             tcp_stream,
             read_buffer: Vec::new(),
             state: ConnectionState::AwaitingRequest,
+            generation,
         })
     }
 
@@ -55,7 +57,12 @@ impl Connection {
             tcp_stream,
             read_buffer: Vec::new(),
             state: ConnectionState::AwaitingRequest,
+            generation: 0,
         }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn close(&self) {

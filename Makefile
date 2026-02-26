@@ -1,4 +1,21 @@
 
+# dev commands
+.PHONY: test
+test:
+	cargo test
+
+.PHONY: bench
+bench:
+	cargo bench
+
+.PHONY: build
+build:
+	cargo build
+
+.PHONY: run-example
+run-example:
+	cargo run --example http_ws_server
+
 # vagrant helpers
 .PHONY: vagrant-setup
 vagrant-up:

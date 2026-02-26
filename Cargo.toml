@@ -22,3 +22,23 @@ io-uring = "0.7"
 
 [features]
 default = ["tracing-subscriber"]
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.24"
+tungstenite = "0.24"
+futures-util = "0.3"
+axum = { version = "0.8", features = ["ws"] }
+
+[[example]]
+name = "http_ws_server"
+required-features = ["tracing-subscriber"]
+
+[[bench]]
+name = "ws_bench"
+harness = false
+
+[[bench]]
+name = "ring_buffer"
+harness = false

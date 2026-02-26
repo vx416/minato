@@ -5,6 +5,8 @@ use super::handler::{HttpAction, HttpHandler, WsHandler, WsSender};
 #[cfg(target_os = "linux")]
 use crate::protocol::ws::encode_ws_frame;
 #[cfg(target_os = "linux")]
+use crate::queue::MpscQueue;
+#[cfg(target_os = "linux")]
 use crate::runtime::io_uring::{IoUringConfig, IoUringRuntime, OpContext, OpType};
 #[cfg(target_os = "linux")]
 use slab::Slab;
@@ -15,33 +17,56 @@ use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use websocket_codec::Message;
 
-/// Shared pending-writes queue type: (conn_id, data_bytes)
+/// Shared pending-writes queue: (conn_id, data_bytes).
 #[cfg(target_os = "linux")]
-pub type PendingWrites = Arc<Mutex<Vec<(usize, Vec<u8>)>>>;
+pub type PendingWrites = Arc<dyn MpscQueue<(usize, Vec<u8>)>>;
 
-/// WsSender implementation that encodes WS frames and pushes to the shared queue
+/// Sentinel conn_id for eventfd wakeup completions.
+#[cfg(target_os = "linux")]
+const WAKEUP_CONN_ID: i64 = -2;
+
+/// WsSender implementation that encodes WS frames, pushes to the shared queue,
+/// and signals the event loop via eventfd.
 #[cfg(target_os = "linux")]
 pub struct WsSenderImpl {
     id: usize,
     pending_writes: PendingWrites,
+    wakeup_fd: std::os::unix::io::RawFd,
+}
+
+#[cfg(target_os = "linux")]
+impl WsSenderImpl {
+    /// Signal the event loop to drain pending writes.
+    fn wake(&self) {
+        let val: u64 = 1;
+        unsafe {
+            libc::write(
+                self.wakeup_fd,
+                &val as *const u64 as *const libc::c_void,
+                8,
+            );
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
 impl WsSender for WsSenderImpl {
     fn send(&self, message: &Message) {
         let encoded = encode_ws_frame(message);
-        self.pending_writes.lock().unwrap().push((self.id, encoded));
+        self.pending_writes.push(self.id, (self.id, encoded));
+        self.wake();
     }
 
     fn close(&self) {
         use crate::protocol::ws::close_message;
         let close = close_message(Some(1000), "");
         let encoded = encode_ws_frame(&close);
-        self.pending_writes.lock().unwrap().push((self.id, encoded));
+        self.pending_writes.push(self.id, (self.id, encoded));
+        self.wake();
     }
 
     fn conn_id(&self) -> usize {
@@ -56,6 +81,8 @@ pub struct ConnManager {
     shutdown: Arc<AtomicBool>,
     tcp_listener: std::net::TcpListener,
     pending_writes: PendingWrites,
+    next_generation: u64,
+    wakeup_fd: std::os::unix::io::RawFd,
 }
 
 #[cfg(target_os = "linux")]
@@ -63,14 +90,23 @@ impl ConnManager {
     pub fn new(
         io_uring_config: IoUringConfig,
         tcp_listener: std::net::TcpListener,
+        pending_writes: PendingWrites,
     ) -> io::Result<Self> {
         let io_uring_runtime = IoUringRuntime::with_config(io_uring_config)?;
+
+        let wakeup_fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK) };
+        if wakeup_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+
         Ok(ConnManager {
             connections: Slab::new(),
             io_uring_runtime,
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
-            pending_writes: Arc::new(Mutex::new(Vec::new())),
+            pending_writes,
+            next_generation: 1,
+            wakeup_fd,
         })
     }
 
@@ -87,9 +123,12 @@ impl ConnManager {
             .submit_accept(listener_fd)
             .expect("Failed to submit initial accept");
 
-        // Submit initial timeout so the event loop wakes periodically
-        // (enables shutdown checks and pending-writes drain when idle)
-        let _ = self.io_uring_runtime.submit_timeout(50_000_000); // 50 second
+        // Submit initial eventfd read so external thread writes wake the loop
+        self.submit_wakeup_read()
+            .expect("Failed to submit initial wakeup read");
+
+        // Fallback timeout for shutdown checks (eventfd is the primary wakeup)
+        let _ = self.io_uring_runtime.submit_timeout(100_000_000); // 100ms
 
         tracing::info!("ConnManager event loop started");
 
@@ -112,7 +151,9 @@ impl ConnManager {
 
                         let new_fd =
                             completion.result_size as std::os::unix::io::RawFd;
-                        match Connection::new_from_fd(new_fd) {
+                        let generation = self.next_generation;
+                        self.next_generation += 1;
+                        match Connection::new_from_fd(new_fd, generation) {
                             Ok(conn) => {
                                 if let Err(e) = self.add_connection(conn) {
                                     tracing::error!(error = %e, "Failed to add connection");
@@ -133,11 +174,21 @@ impl ConnManager {
 
                     OpType::Read => {
                         let conn_id = match completion.conn_id {
+                            Some(WAKEUP_CONN_ID) => {
+                                // eventfd wakeup: drain pending writes and re-arm
+                                self.drain_pending_writes();
+                                let _ = self.submit_wakeup_read();
+                                continue;
+                            }
                             Some(id) if id >= 0 => id as usize,
                             _ => continue,
                         };
 
-                        if !self.connections.contains(conn_id) {
+                        // Skip stale completions from connections that were
+                        // already removed (slab slot may have been reused)
+                        if !self.connections.contains(conn_id)
+                            || self.connections[conn_id].generation() != completion.generation
+                        {
                             continue;
                         }
 
@@ -176,7 +227,11 @@ impl ConnManager {
                             _ => continue,
                         };
 
-                        if !self.connections.contains(conn_id) {
+                        // Skip stale completions from connections that were
+                        // already removed (slab slot may have been reused)
+                        if !self.connections.contains(conn_id)
+                            || self.connections[conn_id].generation() != completion.generation
+                        {
                             continue;
                         }
 
@@ -193,19 +248,28 @@ impl ConnManager {
                             // 101 response sent successfully — transition to WS
                             self.connections[conn_id].complete_upgrade();
 
+                            // Submit the first read for incoming WS frames
+                            if let Err(e) = self.submit_read(conn_id, 8192) {
+                                tracing::error!(conn_id, error = %e, "Failed to submit initial WS read");
+                            }
+
                             // Create WsSender and call on_open
                             let sender = Box::new(WsSenderImpl {
                                 id: conn_id,
                                 pending_writes: Arc::clone(&self.pending_writes),
+                                wakeup_fd: self.wakeup_fd,
                             });
                             ws_handler.on_open(sender);
 
                             // Drain any writes queued by on_open
                             self.drain_pending_writes();
-                        }
-
-                        // Submit next read
-                        if self.connections.contains(conn_id) {
+                        } else if self.connections.contains(conn_id)
+                            && !self.connections[conn_id].is_ws_active()
+                        {
+                            // HTTP keep-alive: submit next read for the next request.
+                            // WS connections manage their own reads via NeedMoreData,
+                            // so we must NOT submit extra reads here — multiple
+                            // concurrent reads on the same fd corrupt frame parsing.
                             if let Err(e) = self.submit_read(conn_id, 8192) {
                                 tracing::error!(conn_id, error = %e, "Failed to submit read after write");
                             }
@@ -213,9 +277,9 @@ impl ConnManager {
                     }
 
                     _ => {
-                        // Timeout or other completion: re-submit timeout and drain writes
+                        // Timeout or other: fallback drain + re-arm timeout
                         self.drain_pending_writes();
-                        let _ = self.io_uring_runtime.submit_timeout(50_000_000);
+                        let _ = self.io_uring_runtime.submit_timeout(100_000_000); // 100ms
                     }
                 }
             }
@@ -313,10 +377,23 @@ impl ConnManager {
         Ok(conn_id)
     }
 
+    /// Submit an io_uring read on the eventfd so completions wake the loop.
+    fn submit_wakeup_read(&mut self) -> io::Result<()> {
+        let op_ctx = OpContext {
+            conn_id: WAKEUP_CONN_ID,
+            generation: 0,
+            op_type: OpType::Read,
+            data: vec![0u8; 8], // eventfd always reads 8 bytes (u64)
+        };
+        self.io_uring_runtime.submit_op(self.wakeup_fd, op_ctx, 0)
+    }
+
     fn submit_read(&mut self, conn_id: usize, size: usize) -> io::Result<()> {
         let fd = self.connections[conn_id].get_raw_fd();
+        let generation = self.connections[conn_id].generation();
         let op_ctx = OpContext {
             conn_id: conn_id as i64,
+            generation,
             data: vec![0u8; size],
             op_type: OpType::Read,
         };
@@ -325,23 +402,29 @@ impl ConnManager {
 
     fn submit_write(&mut self, conn_id: usize, data: Vec<u8>) -> io::Result<()> {
         let fd = self.connections[conn_id].get_raw_fd();
+        let generation = self.connections[conn_id].generation();
         let op_ctx = OpContext {
             conn_id: conn_id as i64,
+            generation,
             data,
             op_type: OpType::Write,
         };
         self.io_uring_runtime.submit_op(fd, op_ctx, 0)
     }
 
-    /// Drain the shared pending-writes queue and submit all writes to io_uring
+    /// Drain pending writes from the shared queue and submit them to io_uring.
+    /// Flushes the SQ to the kernel when it approaches capacity to avoid overflow.
     fn drain_pending_writes(&mut self) {
-        let writes: Vec<(usize, Vec<u8>)> =
-            self.pending_writes.lock().unwrap().drain(..).collect();
-
+        let mut writes = Vec::new();
+        self.pending_writes.drain_to(-1, &mut writes);
         for (conn_id, data) in writes {
             if self.connections.contains(conn_id) {
+                // Flush SQ before it overflows
+                if self.io_uring_runtime.sq_is_full() {
+                    let _ = self.io_uring_runtime.submit();
+                }
                 if let Err(e) = self.submit_write(conn_id, data) {
-                    tracing::error!(conn_id, error = %e, "Failed to submit pending write");
+                    tracing::error!(conn_id, error = %e, "Failed to submit drained write");
                 }
             }
         }
@@ -352,7 +435,11 @@ impl ConnManager {
             return;
         }
 
-        let was_ws = self.connections[conn_id].is_ws_active();
+        let state = self.connections[conn_id].state();
+        let was_ws = matches!(
+            state,
+            ConnectionState::WebSocketActive | ConnectionState::Closing
+        );
         self.connections[conn_id].close();
         self.connections.remove(conn_id);
 
@@ -361,6 +448,13 @@ impl ConnManager {
             // Drain any writes queued by on_close
             self.drain_pending_writes();
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for ConnManager {
+    fn drop(&mut self) {
+        unsafe { libc::close(self.wakeup_fd) };
     }
 }
 
@@ -434,7 +528,11 @@ mod tests {
             ..IoUringConfig::default()
         };
         let mut manager =
-            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+            ConnManager::new(
+                config,
+                listener,
+                Arc::new(crate::queue::RingBuffer::new(4096, 256)),
+            ).expect("Failed to create ConnManager");
 
         let http_handler = TestHttpHandler;
         let ws_handler = TestWsHandler::new();
@@ -490,7 +588,11 @@ mod tests {
             ..IoUringConfig::default()
         };
         let mut manager =
-            ConnManager::new(config, listener).expect("Failed to create ConnManager");
+            ConnManager::new(
+                config,
+                listener,
+                Arc::new(crate::queue::RingBuffer::new(4096, 256)),
+            ).expect("Failed to create ConnManager");
 
         let http_handler = TestHttpHandler;
         let ws_handler = TestWsHandler::new();

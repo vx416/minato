@@ -5,7 +5,7 @@ use std::num::ParseIntError;
 
 pub const MAX_HEADERS: usize = 64;
 
-/// HTTP 狀態碼
+/// HTTP status code
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpStatus {
     // 1xx Informational
@@ -50,7 +50,7 @@ pub enum HttpStatus {
 }
 
 impl HttpStatus {
-    /// 取得狀態碼的原因短語
+    /// Get the reason phrase for this status code
     pub fn reason_phrase(&self) -> &'static str {
         match self {
             HttpStatus::Continue => "Continue",
@@ -86,12 +86,12 @@ impl HttpStatus {
         }
     }
 
-    /// 取得狀態碼數值
+    /// Get the numeric status code value
     pub fn code(&self) -> u16 {
         *self as u16
     }
 
-    /// 從數值建立狀態碼
+    /// Create a status code from a numeric value
     pub fn from_code(code: u16) -> Option<Self> {
         match code {
             100 => Some(HttpStatus::Continue),
@@ -129,25 +129,25 @@ impl HttpStatus {
     }
 }
 
-/// HTTP Response 結構
+/// HTTP response structure
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
-    /// HTTP 版本（1 = HTTP/1.1, 0 = HTTP/1.0）
+    /// HTTP version (1 = HTTP/1.1, 0 = HTTP/1.0)
     pub version: u8,
-    /// 狀態碼
+    /// Status code
     pub status: HttpStatus,
-    /// 自訂狀態碼（當 status 無法表示時使用）
+    /// Custom status code (used when status cannot represent it)
     pub status_code: Option<u16>,
-    /// 自訂原因短語
+    /// Custom reason phrase
     pub reason: Option<String>,
-    /// Headers（key 為小寫）
+    /// Headers (keys are lowercased)
     pub headers: HashMap<String, String>,
     /// Body
     pub body: Vec<u8>,
 }
 
 impl HttpResponse {
-    /// 建立新的 response
+    /// Create a new response
     pub fn new(request: &HttpRequest, status: HttpStatus) -> Self {
         Self {
             version: request.version,
@@ -159,7 +159,7 @@ impl HttpResponse {
         }
     }
 
-    /// 使用自訂狀態碼建立 response
+    /// Create a response with a custom status code
     pub fn with_status_code(request: &HttpRequest, code: u16, reason: &str) -> Self {
         Self {
             version: request.version,
@@ -171,39 +171,39 @@ impl HttpResponse {
         }
     }
 
-    /// 建立 200 OK response
+    /// Create a 200 OK response
     pub fn ok(request: &HttpRequest) -> Self {
         Self::new(request, HttpStatus::Ok)
     }
 
-    /// 建立 404 Not Found response
+    /// Create a 404 Not Found response
     pub fn not_found(request: &HttpRequest) -> Self {
         Self::new(request, HttpStatus::NotFound)
     }
 
-    /// 建立 400 Bad Request response
+    /// Create a 400 Bad Request response
     pub fn bad_request(request: &HttpRequest) -> Self {
         Self::new(request, HttpStatus::BadRequest)
     }
 
-    /// 建立 500 Internal Server Error response
+    /// Create a 500 Internal Server Error response
     pub fn internal_error(request: &HttpRequest) -> Self {
         Self::new(request, HttpStatus::InternalServerError)
     }
 
-    /// 設定 HTTP 版本
+    /// Set the HTTP version
     pub fn version(mut self, version: u8) -> Self {
         self.version = version;
         self
     }
 
-    /// 設定 header（key 會自動轉小寫）
+    /// Set a header (key is automatically lowercased)
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.insert(name.to_ascii_lowercase(), value.to_string());
         self
     }
 
-    /// 設定多個 headers
+    /// Set multiple headers
     pub fn headers(mut self, headers: impl IntoIterator<Item = (&'static str, String)>) -> Self {
         for (name, value) in headers {
             self.headers.insert(name.to_ascii_lowercase(), value);
@@ -211,51 +211,51 @@ impl HttpResponse {
         self
     }
 
-    /// 設定 Content-Type
+    /// Set the Content-Type
     pub fn content_type(self, content_type: &str) -> Self {
         self.header("content-type", content_type)
     }
 
-    /// 設定 body（自動設定 Content-Length）
+    /// Set the body (Content-Length is set automatically)
     pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = body.into();
         self
     }
 
-    /// 設定文字 body（UTF-8）
+    /// Set a text body (UTF-8)
     pub fn text(self, text: &str) -> Self {
         self.content_type("text/plain; charset=utf-8")
             .body(text.as_bytes().to_vec())
     }
 
-    /// 設定 HTML body
+    /// Set an HTML body
     pub fn html(self, html: &str) -> Self {
         self.content_type("text/html; charset=utf-8")
             .body(html.as_bytes().to_vec())
     }
 
-    /// 設定 JSON body
+    /// Set a JSON body
     pub fn json(self, json: &str) -> Self {
         self.content_type("application/json; charset=utf-8")
             .body(json.as_bytes().to_vec())
     }
 
-    /// 取得 header（key 不分大小寫）
+    /// Get a header (case-insensitive key lookup)
     pub fn get_header(&self, name: &str) -> Option<&str> {
         self.headers.get(&name.to_ascii_lowercase()).map(|s| s.as_str())
     }
 
-    /// 取得實際的狀態碼數值
+    /// Get the actual numeric status code
     pub fn get_status_code(&self) -> u16 {
         self.status_code.unwrap_or(self.status.code())
     }
 
-    /// 取得原因短語
+    /// Get the reason phrase
     pub fn get_reason(&self) -> &str {
         self.reason.as_deref().unwrap_or(self.status.reason_phrase())
     }
 
-    /// 序列化為 bytes
+    /// Serialize to bytes
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut buf = String::new();
 
@@ -273,7 +273,7 @@ impl HttpResponse {
             let _ = write!(buf, "{}: {}\r\n", name, value);
         }
 
-        // Content-Length（如果沒有設定且有 body）
+        // Content-Length (if not set and body is present)
         if !self.headers.contains_key("content-length") && !self.body.is_empty() {
             let _ = write!(buf, "content-length: {}\r\n", self.body.len());
         }
@@ -287,7 +287,7 @@ impl HttpResponse {
         result
     }
 
-    /// 只序列化 headers（不含 body）
+    /// Serialize only the headers (without body)
     pub fn headers_to_bytes(&self) -> Vec<u8> {
         let mut buf = String::new();
 
@@ -318,7 +318,7 @@ impl HttpResponse {
 }
 
 // implementation: http-router-adapter_task_1
-/// HTTP 請求結構
+/// HTTP request structure
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
     pub method: String,
@@ -335,20 +335,20 @@ impl HttpRequest {
         Some(req)
     }
 
-    /// 取得 header（key 不分大小寫）
+    /// Get a header (case-insensitive key lookup)
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .get(&name.to_ascii_lowercase())
             .map(|s| s.as_str())
     }
 
-    /// 取得 Content-Length
+    /// Get the Content-Length
     pub fn content_length(&self) -> Option<usize> {
         self.header("content-length").and_then(|v| v.parse().ok())
     }
 }
 
-/// 檢查 buffer 是否以 HTTP 請求方法開頭
+/// Check if the buffer starts with an HTTP request method
 pub fn is_http_request(buffer: &[u8]) -> bool {
     const METHODS: &[&[u8]] = &[
         b"GET ",
@@ -364,15 +364,15 @@ pub fn is_http_request(buffer: &[u8]) -> bool {
     METHODS.iter().any(|m| buffer.starts_with(m))
 }
 
-/// 檢查 buffer 是否包含完整的 HTTP header（以 \r\n\r\n 結尾）
+/// Check if the buffer contains a complete HTTP header (ending with \r\n\r\n)
 pub fn is_http_header_complete(buffer: &[u8]) -> bool {
     buffer.windows(4).any(|w| w == b"\r\n\r\n")
 }
 
 
 
-/// 解析 HTTP request 的 headers 並轉成 HashMap（key 為小寫）
-/// 支援完整的 HTTP request（包含 request line）
+/// Parse HTTP request headers into a HashMap (keys lowercased).
+/// Supports a complete HTTP request (including the request line).
 pub fn parse_headers_to_map(buffer: &[u8]) -> Option<(HashMap<String, String>, usize)> {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut req = httparse::Request::new(&mut headers);
@@ -400,26 +400,26 @@ pub fn parse_headers_to_map(buffer: &[u8]) -> Option<(HashMap<String, String>, u
 }
 
 
-/// HTTP request 長度結果類型
+/// HTTP request length result type
 pub type RequestLength = (Result<usize, ParseIntError>, usize); // (body_length, header_length)
 
-/// 解析 HTTP request 的 header 長度和 body 長度
-/// 返回 (body_length, header_length)
-/// - body_length: Ok(len) 或 Err 如果 Content-Length 無效，沒有 Content-Length 時為 Ok(0)
-/// - header_length: header 的位元組長度
-/// 返回 None 如果 header 尚未完整
+/// Parse the header length and body length of an HTTP request.
+/// Returns (body_length, header_length).
+/// - body_length: Ok(len) or Err if Content-Length is invalid; Ok(0) when no Content-Length
+/// - header_length: byte length of the headers
+/// Returns None if the headers are not yet complete.
 pub fn parse_request_length(buffer: &[u8]) -> Option<RequestLength> {
     let (headers_map, header_len) = parse_headers_to_map(buffer)?;
 
     let body_len = headers_map
         .get("content-length")
         .map(|v| v.parse::<usize>())
-        .unwrap_or(Ok(0)); // 沒有 Content-Length 表示沒有 body
+        .unwrap_or(Ok(0)); // No Content-Length means no body
 
     Some((body_len, header_len))
 }
 
-/// 解析完整 HTTP request（header + body），返回 (HttpRequest, 總長度)
+/// Parse a complete HTTP request (header + body), returns (HttpRequest, total_length)
 pub fn parse_http_request(buffer: &[u8]) -> Option<(HttpRequest, usize)> {
     let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut req = httparse::Request::new(&mut headers);
@@ -444,7 +444,7 @@ pub fn parse_http_request(buffer: &[u8]) -> Option<(HttpRequest, usize)> {
         })
         .collect();
 
-    // 計算 body 長度
+    // Calculate body length
     let content_length: usize = headers_map
         .get("content-length")
         .and_then(|v| v.parse().ok())
@@ -452,7 +452,7 @@ pub fn parse_http_request(buffer: &[u8]) -> Option<(HttpRequest, usize)> {
 
     let total_len = header_len + content_length;
 
-    // 確保 buffer 包含完整的 body
+    // Ensure the buffer contains the complete body
     if buffer.len() < total_len {
         return None;
     }
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn test_parse_headers_to_map_with_full_request() {
-        // parse_headers_to_map 現在可以處理完整的 HTTP request
+        // parse_headers_to_map can now handle a complete HTTP request
         let full_request = b"GET /test HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
         let result = parse_headers_to_map(full_request);
         assert!(result.is_some());
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn test_parse_http_request_simple_get() {
-        // 對於完整的 HTTP request，應該使用 parse_http_request
+        // For a complete HTTP request, use parse_http_request
         let full_request = b"GET /test HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
         let result = parse_http_request(full_request);
         assert!(result.is_some());
@@ -694,7 +694,7 @@ mod tests {
         assert!(headers_str.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(headers_str.contains("content-length: 5\r\n"));
         assert!(headers_str.ends_with("\r\n\r\n"));
-        // 不應該包含 body
+        // Should not contain the body
         assert!(!headers_str.contains("\x01\x02\x03"));
     }
 }
