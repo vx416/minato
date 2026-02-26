@@ -1,23 +1,47 @@
-use crate::protocol::http::{HttpRequest, parse_request_length};
-use std::num::ParseIntError;
+use crate::protocol::http::{HttpRequest, parse_http_request};
+use crate::protocol::ws::{parse_ws_frame, encode_ws_frame, WsParseError};
+use sha1::{Sha1, Digest};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use websocket_codec::Message;
 use std::io;
 
+/// WebSocket GUID per RFC 6455
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-5AB5DC76E5B3";
 
-pub fn new_connection(tcp_stream: std::net::TcpStream) -> Connection {
-    Connection {
-        tcp_stream,
-        read_buffer: Vec::new(),
-        protocol: ConnectionProtocol::HTTP,
-        current_request_length: None,
-    }
+/// Connection state machine states
+#[derive(Debug)]
+pub enum ConnectionState {
+    AwaitingRequest,
+    ProcessingHttp(HttpRequest),
+    UpgradingWebSocket { accept_key: String },
+    WebSocketActive,
+    Closing,
+}
+
+/// Actions produced by the connection state machine
+pub enum ConnectionAction {
+    /// Need more data; hint for buffer size
+    NeedMoreData(usize),
+    /// A complete HTTP request is ready for dispatch
+    HttpRequestReady(HttpRequest),
+    /// Raw bytes to send on the socket
+    SendData(Vec<u8>),
+    /// Send the 101 upgrade response, then transition to WebSocket
+    UpgradeToWebSocket(Vec<u8>),
+    /// A decoded WebSocket message ready for dispatch
+    WsFrameReady(Message),
+    /// Connection should be closed
+    Close,
 }
 
 pub struct Connection {
     pub tcp_stream: std::net::TcpStream,
     read_buffer: Vec<u8>,
-    protocol: ConnectionProtocol,
-    current_request_length: Option<usize>,
+    state: ConnectionState,
 }
+
+// implementation: refactor-net-module_task_1 — Connection state machine methods
 
 impl Connection {
     pub fn new_from_fd(fd: std::os::unix::io::RawFd) -> io::Result<Self> {
@@ -27,19 +51,20 @@ impl Connection {
         Ok(Connection {
             tcp_stream,
             read_buffer: Vec::new(),
-            protocol: ConnectionProtocol::HTTP,
-            current_request_length: None,
+            state: ConnectionState::AwaitingRequest,
         })
     }
 
+    pub fn new_connection(tcp_stream: std::net::TcpStream) -> Self {
+        Connection {
+            tcp_stream,
+            read_buffer: Vec::new(),
+            state: ConnectionState::AwaitingRequest,
+        }
+    }
 
     pub fn close(&self) {
         let _ = self.tcp_stream.shutdown(std::net::Shutdown::Both);
-        println!("Connection closed");
-    }
-
-    pub fn get_raw_stream(&self) -> &std::net::TcpStream {
-        &self.tcp_stream
     }
 
     pub fn get_raw_fd(&self) -> std::os::unix::io::RawFd {
@@ -47,70 +72,80 @@ impl Connection {
         self.tcp_stream.as_raw_fd()
     }
 
-    /// 將資料 append 到 read buffer
-    pub fn append_data(&mut self, data: &[u8]) -> Option<Result<usize, ParseIntError>> {
-        self.read_buffer.extend_from_slice(data);
-        println!("Appended {} bytes to read buffer", data.len());
-        if self.protocol == ConnectionProtocol::HTTP {
-            println!("Protocol is HTTP, attempting to parse body length");
-            match parse_request_length(&self.read_buffer) {
-                Some((Ok(body_len), header_len)) => {
-                    let total_len = header_len + body_len;
-                    println!(
-                        "Parsed header_len: {}, body_len: {}, total: {}",
-                        header_len, body_len, total_len
-                    );
-                    self.current_request_length = Some(total_len);
-                    Some(Ok(total_len))
-                }
-                Some((Err(e), _)) => {
-                    println!("Failed to parse Content-Length: {}", e);
-                    Some(Err(e))
-                }
-                None => None,
-            }
-        } else {
-            println!("Protocol is not HTTP, cannot parse body length");
-            None
-        }
+    pub fn state(&self) -> &ConnectionState {
+        &self.state
     }
 
-    pub fn read_request(&mut self) -> Option<HttpRequest> {
-        if self.protocol == ConnectionProtocol::HTTP {
-            match self.current_request_length {
-                Some(req_length) if req_length <= self.read_buffer.len() => {
-                    self.reset_current_request_length();
-                    return HttpRequest::from_bytes(&self.read_buffer[..req_length]);
-                }
-                _ => None
-            }
-        } else {
-            None
-        }
+    /// Feed data into the connection and get back actions to perform.
+    pub fn on_data(&mut self, data: &[u8]) -> Vec<ConnectionAction> {
+        // implementation: refactor-net-module_task_1
+        todo!("on_data state machine")
     }
 
-    pub fn reset_current_request_length(&mut self) {
-        self.current_request_length = None;
+    /// Prepare the WebSocket upgrade: compute accept key and build 101 response.
+    /// Transitions state to UpgradingWebSocket.
+    pub fn prepare_upgrade(&mut self, request: &HttpRequest) -> Option<Vec<u8>> {
+        // implementation: refactor-net-module_task_1
+        todo!("prepare_upgrade")
     }
 
-    pub fn set_protocol_http(&mut self) {
-        self.protocol = ConnectionProtocol::HTTP;
+    /// Called after the 101 response has been sent. Transitions to WebSocketActive.
+    pub fn complete_upgrade(&mut self) {
+        // implementation: refactor-net-module_task_1
+        todo!("complete_upgrade")
     }
 
-    /// 取得 read buffer 的參考
-    pub fn read_buffer(&self) -> &[u8] {
-        &self.read_buffer
-    }
-
-    /// 清空 read buffer 並回傳資料
-    pub fn take_read_buffer(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.read_buffer)
+    /// Set state to Closing
+    pub fn set_closing(&mut self) {
+        self.state = ConnectionState::Closing;
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// Compute the Sec-WebSocket-Accept value per RFC 6455
+pub fn compute_ws_accept_key(client_key: &str) -> String {
+    // implementation: refactor-net-module_task_1
+    todo!("compute_ws_accept_key")
+}
 
-enum ConnectionProtocol {
-    HTTP,
-    WS,
+/// Build the HTTP 101 Switching Protocols response
+pub fn build_upgrade_response(accept_key: &str) -> Vec<u8> {
+    // implementation: refactor-net-module_task_1
+    todo!("build_upgrade_response")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // implementation: refactor-net-module_task_5 — Connection state machine tests
+
+    #[test]
+    fn test_compute_ws_accept_key() {
+        // implementation: refactor-net-module_task_5
+        todo!("test ws accept key with RFC 6455 test vector")
+    }
+
+    #[test]
+    fn test_on_data_http_request() {
+        // implementation: refactor-net-module_task_5
+        todo!("test on_data with complete HTTP request")
+    }
+
+    #[test]
+    fn test_on_data_incomplete() {
+        // implementation: refactor-net-module_task_5
+        todo!("test on_data with incomplete data")
+    }
+
+    #[test]
+    fn test_on_data_ws_frame() {
+        // implementation: refactor-net-module_task_5
+        todo!("test on_data in WebSocketActive state")
+    }
+
+    #[test]
+    fn test_prepare_upgrade() {
+        // implementation: refactor-net-module_task_5
+        todo!("test prepare_upgrade builds correct 101 response")
+    }
 }

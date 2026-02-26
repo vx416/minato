@@ -1,33 +1,59 @@
-use minato::net::server::{start_multi_threaded_server,  EchoHandler, TcpServerConfig};
+// implementation: refactor-net-module_task_4 — Sample HttpHandler + WsHandler
 
-fn main() {
-    let config = TcpServerConfig {
-        addr: "127.0.0.1:8080".parse().unwrap(),
-        num_threads: 4, // 4 个线程，每个都绑定相同的端口
-    };
+use minato::net::server::{ServerConfig, HttpHandler, HttpAction, WsHandler, WsSender};
+use minato::protocol::http::{HttpRequest, HttpResponse};
+use websocket_codec::Message;
 
-    println!("启动多线程 TCP 服务器 (使用 SO_REUSEPORT)...");
+/// Sample HTTP handler that returns 200 OK or upgrades to WebSocket
+struct SampleHttpHandler;
 
-    // 方式 1: 使用函数作为 handler
-    // if let Err(e) = start_multi_threaded_server(config, echo_handler) {
-    //     eprintln!("服务器错误: {}", e);
-    // }
+impl HttpHandler for SampleHttpHandler {
+    fn on_request(&self, conn_id: usize, request: &HttpRequest) -> HttpAction {
+        // implementation: refactor-net-module_task_4
+        todo!("SampleHttpHandler::on_request")
+    }
+}
 
-    // 方式 2: 使用实现了 ConnectionHandler trait 的 struct
-    let handler = EchoHandler::new(2048);
-    if let Err(e) = start_multi_threaded_server(config, handler) {
-        eprintln!("服务器错误: {}", e);
+/// Echo WebSocket handler
+struct EchoWsHandler;
+
+impl WsHandler for EchoWsHandler {
+    fn on_open(&self, sender: Box<dyn WsSender>) {
+        // implementation: refactor-net-module_task_4
+        todo!("EchoWsHandler::on_open")
     }
 
-    // 方式 3: 使用闭包
-    // if let Err(e) = start_multi_threaded_server(config, |stream| {
-    //     use std::io::{Read, Write};
-    //     let mut buffer = [0u8; 1024];
-    //     match stream.read(&mut buffer) {
-    //         Ok(n) if n > 0 => stream.write_all(&buffer[..n]),
-    //         _ => Ok(()),
-    //     }
-    // }) {
-    //     eprintln!("服务器错误: {}", e);
-    // }
+    fn on_message(&self, conn_id: usize, message: &Message) {
+        // implementation: refactor-net-module_task_4
+        todo!("EchoWsHandler::on_message")
+    }
+
+    fn on_close(&self, conn_id: usize) {
+        // implementation: refactor-net-module_task_4
+        todo!("EchoWsHandler::on_close")
+    }
+}
+
+fn main() {
+    // implementation: refactor-net-module_task_4
+    println!("Starting minato server...");
+
+    let config = ServerConfig {
+        addr: "127.0.0.1:8080".parse().unwrap(),
+        num_threads: 4,
+        ..Default::default()
+    };
+
+    #[cfg(target_os = "linux")]
+    {
+        use minato::net::server::start;
+        if let Err(e) = start(config, SampleHttpHandler, EchoWsHandler) {
+            eprintln!("Server error: {}", e);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        eprintln!("This server requires Linux (io_uring)");
+    }
 }
