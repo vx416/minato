@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use super::conn::{Connection, ConnectionAction, ConnectionState};
 #[cfg(target_os = "linux")]
-use super::server::{HttpHandler, HttpAction, WsHandler, WsSender};
+use super::server::{HttpAction, HttpHandler, WsHandler, WsSender};
 #[cfg(target_os = "linux")]
 use crate::protocol::ws::encode_ws_frame;
 #[cfg(target_os = "linux")]
@@ -11,25 +11,25 @@ use slab::Slab;
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
 #[cfg(target_os = "linux")]
+use std::collections::HashSet;
+#[cfg(target_os = "linux")]
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::rc::Rc;
 #[cfg(target_os = "linux")]
-use std::sync::Arc;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use websocket_codec::Message;
 
-// implementation: refactor-net-module_task_3 — ConnManager with handler dispatch
-
-/// Shared pending-writes queue type
+/// Shared pending-writes queue type: (conn_id, data_bytes)
 #[cfg(target_os = "linux")]
 pub type PendingWrites = Rc<RefCell<Vec<(usize, Vec<u8>)>>>;
 
-/// WsSender implementation that writes to the shared pending-writes queue
+/// WsSender implementation that encodes WS frames and pushes to the shared queue
 #[cfg(target_os = "linux")]
 pub struct WsSenderImpl {
     id: usize,
@@ -39,13 +39,15 @@ pub struct WsSenderImpl {
 #[cfg(target_os = "linux")]
 impl WsSender for WsSenderImpl {
     fn send(&self, message: &Message) {
-        // implementation: refactor-net-module_task_3
-        todo!("WsSenderImpl::send")
+        let encoded = encode_ws_frame(message);
+        self.pending_writes.borrow_mut().push((self.id, encoded));
     }
 
     fn close(&self) {
-        // implementation: refactor-net-module_task_3
-        todo!("WsSenderImpl::close")
+        use crate::protocol::ws::close_message;
+        let close = close_message(Some(1000), "");
+        let encoded = encode_ws_frame(&close);
+        self.pending_writes.borrow_mut().push((self.id, encoded));
     }
 
     fn conn_id(&self) -> usize {
@@ -53,22 +55,15 @@ impl WsSender for WsSenderImpl {
     }
 }
 
-/// Tracks whether a connection is waiting for an upgrade write to complete
-#[cfg(target_os = "linux")]
-enum WriteState {
-    Idle,
-    UpgradePending,
-    DataPending,
-}
-
 #[cfg(target_os = "linux")]
 pub struct ConnManager {
     connections: Slab<Connection>,
-    write_states: Slab<WriteState>,
     io_uring_runtime: IoUringRuntime,
     shutdown: Arc<AtomicBool>,
     tcp_listener: std::net::TcpListener,
     pending_writes: PendingWrites,
+    /// Connections that have a 101 upgrade write in-flight
+    upgrade_pending: HashSet<usize>,
 }
 
 #[cfg(target_os = "linux")]
@@ -80,57 +75,318 @@ impl ConnManager {
         let io_uring_runtime = IoUringRuntime::with_config(io_uring_config)?;
         Ok(ConnManager {
             connections: Slab::new(),
-            write_states: Slab::new(),
             io_uring_runtime,
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
             pending_writes: Rc::new(RefCell::new(Vec::new())),
+            upgrade_pending: HashSet::new(),
         })
     }
 
     pub fn close(&mut self) {
         let fd = self.tcp_listener.as_raw_fd();
-        self.io_uring_runtime.submit_close(fd).unwrap();
+        let _ = self.io_uring_runtime.submit_close(fd);
         self.shutdown.store(true, Ordering::SeqCst);
     }
 
-    /// Main event loop
-    pub fn run(
+    /// Main event loop: accept, read, write via io_uring, dispatch to handlers
+    pub fn run(&mut self, http_handler: &dyn HttpHandler, ws_handler: &dyn WsHandler) {
+        let listener_fd = self.tcp_listener.as_raw_fd();
+        self.io_uring_runtime
+            .submit_accept(listener_fd)
+            .expect("Failed to submit initial accept");
+
+        println!("ConnManager event loop started");
+
+        while !self.shutdown.load(Ordering::SeqCst) {
+            let completions = match self.io_uring_runtime.wait_completions(1) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("wait_completions error: {}", e);
+                    continue;
+                }
+            };
+
+            for completion in completions {
+                match completion.op_type {
+                    OpType::Accept => {
+                        if !completion.is_success() {
+                            eprintln!("Accept failed: {:?}", completion.error());
+                            continue;
+                        }
+
+                        let new_fd =
+                            completion.result_size as std::os::unix::io::RawFd;
+                        match Connection::new_from_fd(new_fd) {
+                            Ok(conn) => {
+                                if let Err(e) = self.add_connection(conn) {
+                                    eprintln!("Failed to add connection: {}", e);
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("Failed to create connection from fd: {}", e);
+                            }
+                        }
+
+                        // Re-submit accept for the next connection
+                        if let Err(e) =
+                            self.io_uring_runtime.submit_accept(listener_fd)
+                        {
+                            eprintln!("Failed to re-submit accept: {}", e);
+                        }
+                    }
+
+                    OpType::Read => {
+                        let conn_id = match completion.conn_id {
+                            Some(id) if id >= 0 => id as usize,
+                            _ => continue,
+                        };
+
+                        if !self.connections.contains(conn_id) {
+                            continue;
+                        }
+
+                        if !completion.is_success() {
+                            self.remove_connection(conn_id, ws_handler);
+                            continue;
+                        }
+
+                        // Check for EOF (0 bytes read)
+                        if let Some(0) = completion.bytes() {
+                            self.remove_connection(conn_id, ws_handler);
+                            continue;
+                        }
+
+                        if let Some(data) = completion.valid_data() {
+                            // Feed data into the connection state machine
+                            let data_owned = data.to_vec();
+                            let actions =
+                                self.connections[conn_id].on_data(&data_owned);
+
+                            self.process_actions(
+                                conn_id,
+                                actions,
+                                http_handler,
+                                ws_handler,
+                            );
+                        }
+
+                        // Drain any writes queued by handlers
+                        self.drain_pending_writes();
+                    }
+
+                    OpType::Write => {
+                        let conn_id = match completion.conn_id {
+                            Some(id) if id >= 0 => id as usize,
+                            _ => continue,
+                        };
+
+                        if !self.connections.contains(conn_id) {
+                            continue;
+                        }
+
+                        if !completion.is_success() {
+                            self.remove_connection(conn_id, ws_handler);
+                            continue;
+                        }
+
+                        // Check if this was an upgrade write completing
+                        if self.upgrade_pending.remove(&conn_id) {
+                            // 101 response sent successfully — transition to WS
+                            self.connections[conn_id].complete_upgrade();
+
+                            // Create WsSender and call on_open
+                            let sender = Box::new(WsSenderImpl {
+                                id: conn_id,
+                                pending_writes: Rc::clone(&self.pending_writes),
+                            });
+                            ws_handler.on_open(sender);
+
+                            // Drain any writes queued by on_open
+                            self.drain_pending_writes();
+                        }
+
+                        // Submit next read
+                        if self.connections.contains(conn_id) {
+                            if let Err(e) = self.submit_read(conn_id, 8192) {
+                                eprintln!(
+                                    "Failed to submit read after write for conn {}: {}",
+                                    conn_id, e
+                                );
+                            }
+                        }
+                    }
+
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Process a list of ConnectionActions for a given connection
+    fn process_actions(
         &mut self,
+        conn_id: usize,
+        actions: Vec<ConnectionAction>,
         http_handler: &dyn HttpHandler,
         ws_handler: &dyn WsHandler,
     ) {
-        // implementation: refactor-net-module_task_3
-        todo!("ConnManager::run event loop")
+        for action in actions {
+            if !self.connections.contains(conn_id) {
+                break;
+            }
+
+            match action {
+                ConnectionAction::NeedMoreData(size) => {
+                    if let Err(e) = self.submit_read(conn_id, size) {
+                        eprintln!(
+                            "Failed to submit read for conn {}: {}",
+                            conn_id, e
+                        );
+                    }
+                }
+
+                ConnectionAction::HttpRequestReady(request) => {
+                    let http_action =
+                        http_handler.on_request(conn_id, &request);
+
+                    match http_action {
+                        HttpAction::Response(response) => {
+                            let bytes = response.to_bytes();
+                            if let Err(e) = self.submit_write(conn_id, bytes) {
+                                eprintln!(
+                                    "Failed to submit HTTP response write for conn {}: {}",
+                                    conn_id, e
+                                );
+                            }
+                            // Reset to awaiting for keep-alive
+                            self.connections[conn_id].reset_to_awaiting();
+                        }
+
+                        HttpAction::UpgradeWebSocket => {
+                            // Build the 101 response
+                            let upgrade_bytes =
+                                self.connections[conn_id].prepare_upgrade(&request);
+                            if let Some(response_bytes) = upgrade_bytes {
+                                self.upgrade_pending.insert(conn_id);
+                                if let Err(e) =
+                                    self.submit_write(conn_id, response_bytes)
+                                {
+                                    eprintln!(
+                                        "Failed to submit upgrade write for conn {}: {}",
+                                        conn_id, e
+                                    );
+                                    self.upgrade_pending.remove(&conn_id);
+                                }
+                            } else {
+                                eprintln!(
+                                    "Conn {}: upgrade requested but no Sec-WebSocket-Key",
+                                    conn_id
+                                );
+                                self.remove_connection(conn_id, ws_handler);
+                            }
+                        }
+
+                        HttpAction::Close => {
+                            self.remove_connection(conn_id, ws_handler);
+                        }
+                    }
+                }
+
+                ConnectionAction::SendData(data) => {
+                    if let Err(e) = self.submit_write(conn_id, data) {
+                        eprintln!(
+                            "Failed to submit data write for conn {}: {}",
+                            conn_id, e
+                        );
+                    }
+                }
+
+                ConnectionAction::UpgradeToWebSocket(data) => {
+                    self.upgrade_pending.insert(conn_id);
+                    if let Err(e) = self.submit_write(conn_id, data) {
+                        eprintln!(
+                            "Failed to submit upgrade write for conn {}: {}",
+                            conn_id, e
+                        );
+                        self.upgrade_pending.remove(&conn_id);
+                    }
+                }
+
+                ConnectionAction::WsFrameReady(message) => {
+                    ws_handler.on_message(conn_id, &message);
+                    // Drain writes after handler call
+                    self.drain_pending_writes();
+                }
+
+                ConnectionAction::Close => {
+                    self.remove_connection(conn_id, ws_handler);
+                }
+            }
+        }
     }
 
     fn add_connection(&mut self, conn: Connection) -> io::Result<usize> {
-        // implementation: refactor-net-module_task_3
-        todo!("add_connection")
+        let entry = self.connections.vacant_entry();
+        let conn_id = entry.key();
+        entry.insert(conn);
+
+        self.submit_read(conn_id, 8192)?;
+        Ok(conn_id)
     }
 
     fn submit_read(&mut self, conn_id: usize, size: usize) -> io::Result<()> {
-        // implementation: refactor-net-module_task_3
-        todo!("submit_read")
+        let fd = self.connections[conn_id].get_raw_fd();
+        let op_ctx = OpContext {
+            conn_id: conn_id as i64,
+            data: vec![0u8; size],
+            op_type: OpType::Read,
+        };
+        self.io_uring_runtime.submit_op(fd, op_ctx, 0)
     }
 
     fn submit_write(&mut self, conn_id: usize, data: Vec<u8>) -> io::Result<()> {
-        // implementation: refactor-net-module_task_3
-        todo!("submit_write")
+        let fd = self.connections[conn_id].get_raw_fd();
+        let op_ctx = OpContext {
+            conn_id: conn_id as i64,
+            data,
+            op_type: OpType::Write,
+        };
+        self.io_uring_runtime.submit_op(fd, op_ctx, 0)
     }
 
+    /// Drain the shared pending-writes queue and submit all writes to io_uring
     fn drain_pending_writes(&mut self) {
-        // implementation: refactor-net-module_task_3
-        todo!("drain_pending_writes")
+        let writes: Vec<(usize, Vec<u8>)> =
+            self.pending_writes.borrow_mut().drain(..).collect();
+
+        for (conn_id, data) in writes {
+            if self.connections.contains(conn_id) {
+                if let Err(e) = self.submit_write(conn_id, data) {
+                    eprintln!(
+                        "Failed to submit pending write for conn {}: {}",
+                        conn_id, e
+                    );
+                }
+            }
+        }
     }
 
-    fn remove_connection(
-        &mut self,
-        conn_id: usize,
-        ws_handler: &dyn WsHandler,
-    ) {
-        // implementation: refactor-net-module_task_3
-        todo!("remove_connection")
+    fn remove_connection(&mut self, conn_id: usize, ws_handler: &dyn WsHandler) {
+        if !self.connections.contains(conn_id) {
+            return;
+        }
+
+        let was_ws = self.connections[conn_id].is_ws_active();
+        self.connections[conn_id].close();
+        self.connections.remove(conn_id);
+        self.upgrade_pending.remove(&conn_id);
+
+        if was_ws {
+            ws_handler.on_close(conn_id);
+            // Drain any writes queued by on_close
+            self.drain_pending_writes();
+        }
     }
 }
 
