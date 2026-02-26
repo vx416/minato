@@ -56,6 +56,7 @@ pub struct ConnManager {
     shutdown: Arc<AtomicBool>,
     tcp_listener: std::net::TcpListener,
     pending_writes: PendingWrites,
+    next_generation: u64,
 }
 
 #[cfg(target_os = "linux")]
@@ -71,6 +72,7 @@ impl ConnManager {
             shutdown: Arc::new(AtomicBool::new(false)),
             tcp_listener,
             pending_writes: Arc::new(Mutex::new(Vec::new())),
+            next_generation: 1,
         })
     }
 
@@ -112,7 +114,9 @@ impl ConnManager {
 
                         let new_fd =
                             completion.result_size as std::os::unix::io::RawFd;
-                        match Connection::new_from_fd(new_fd) {
+                        let generation = self.next_generation;
+                        self.next_generation += 1;
+                        match Connection::new_from_fd(new_fd, generation) {
                             Ok(conn) => {
                                 if let Err(e) = self.add_connection(conn) {
                                     tracing::error!(error = %e, "Failed to add connection");
@@ -137,7 +141,11 @@ impl ConnManager {
                             _ => continue,
                         };
 
-                        if !self.connections.contains(conn_id) {
+                        // Skip stale completions from connections that were
+                        // already removed (slab slot may have been reused)
+                        if !self.connections.contains(conn_id)
+                            || self.connections[conn_id].generation() != completion.generation
+                        {
                             continue;
                         }
 
@@ -176,7 +184,11 @@ impl ConnManager {
                             _ => continue,
                         };
 
-                        if !self.connections.contains(conn_id) {
+                        // Skip stale completions from connections that were
+                        // already removed (slab slot may have been reused)
+                        if !self.connections.contains(conn_id)
+                            || self.connections[conn_id].generation() != completion.generation
+                        {
                             continue;
                         }
 
@@ -315,8 +327,10 @@ impl ConnManager {
 
     fn submit_read(&mut self, conn_id: usize, size: usize) -> io::Result<()> {
         let fd = self.connections[conn_id].get_raw_fd();
+        let generation = self.connections[conn_id].generation();
         let op_ctx = OpContext {
             conn_id: conn_id as i64,
+            generation,
             data: vec![0u8; size],
             op_type: OpType::Read,
         };
@@ -325,8 +339,10 @@ impl ConnManager {
 
     fn submit_write(&mut self, conn_id: usize, data: Vec<u8>) -> io::Result<()> {
         let fd = self.connections[conn_id].get_raw_fd();
+        let generation = self.connections[conn_id].generation();
         let op_ctx = OpContext {
             conn_id: conn_id as i64,
+            generation,
             data,
             op_type: OpType::Write,
         };
@@ -352,7 +368,11 @@ impl ConnManager {
             return;
         }
 
-        let was_ws = self.connections[conn_id].is_ws_active();
+        let state = self.connections[conn_id].state();
+        let was_ws = matches!(
+            state,
+            ConnectionState::WebSocketActive | ConnectionState::Closing
+        );
         self.connections[conn_id].close();
         self.connections.remove(conn_id);
 

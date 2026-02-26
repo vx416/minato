@@ -61,6 +61,7 @@ pub enum OpType {
 #[derive(Debug)]
 pub struct OpResult {
     pub conn_id: Option<i64>,
+    pub generation: u64,
     pub user_data: u64,
     pub result_size: i32,
     pub flags: u32,
@@ -116,6 +117,7 @@ impl OpResult {
 #[cfg(target_os = "linux")]
 pub struct OpContext {
     pub conn_id: i64,
+    pub generation: u64,
     pub op_type: OpType,
     pub data: Vec<u8>,
 }
@@ -244,6 +246,7 @@ impl IoUringRuntime {
     pub fn submit_accept(&mut self, fd: RawFd) -> io::Result<u64> {
         let op_ctx = OpContext {
             conn_id: -1,
+            generation: 0,
             op_type: OpType::Accept,
             data: Vec::new(),
         };
@@ -337,6 +340,7 @@ impl IoUringRuntime {
                 let op_ctx = self.buffers.remove(user_data as usize);
                 results.push(OpResult {
                     conn_id: Some(op_ctx.conn_id),
+                    generation: op_ctx.generation,
                     user_data,
                     result_size: result,
                     flags,
@@ -347,6 +351,7 @@ impl IoUringRuntime {
                 // Completion event without a corresponding buffer (e.g., close, timeout)
                 results.push(OpResult {
                     conn_id: None,
+                    generation: 0,
                     user_data,
                     result_size: result,
                     flags,
@@ -547,6 +552,7 @@ mod tests {
 
         let op_ctx = OpContext {
             conn_id: 1,
+            generation: 0,
             op_type: OpType::Read,
             data: vec![0u8; 128],
         };
@@ -596,6 +602,7 @@ mod tests {
 
             let op_ctx = OpContext {
                 conn_id: (i + 1) as i64,
+                generation: 0,
                 op_type: OpType::Read,
                 data: vec![0u8; 128],
             };
@@ -642,6 +649,7 @@ mod tests {
         let data = b"Hello from io_uring write!".to_vec();
         let op_ctx = OpContext {
             conn_id: 1,
+            generation: 0,
             op_type: OpType::Write,
             data,
         };
@@ -727,6 +735,7 @@ mod tests {
 
                 let op_ctx = OpContext {
                     conn_id: 1,
+                    generation: 0,
                     op_type: OpType::Read,
                     data: vec![0u8; 128],
                 };
