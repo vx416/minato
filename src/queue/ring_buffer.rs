@@ -1,15 +1,19 @@
 //! Lock-free MPSC ring buffer inspired by MySQL InnoDB's redo log buffer.
 //!
 //! Design:
-//!   - Multiple writers atomically reserve slots via `fetch_add` on `write_sn`.
+//!   - Multiple writers atomically reserve slots via `fetch_add` on `write_head`.
 //!   - Each slot has a 3-state lifecycle: `EMPTY` (0) → `WRITING` (1) → `READY` (2).
 //!   - Writers copy data into their reserved slot (WRITING), then mark it `READY`.
-//!   - A single reader (consumer) scans from `read_sn` forward, consuming
+//!   - A single reader (consumer) scans from `read_head` forward, consuming
 //!     contiguous `READY` slots. It stops at the first non-`READY` slot (gap),
 //!     preserving global FIFO order — identical to MySQL's `log_writer` thread
 //!     scanning the `recent_written` link buffer.
-//!   - Back-pressure: writers spin-yield until `sn - read_sn < capacity`,
-//!     ensuring they never lap the reader (same as MySQL's log buffer window).
+//!   - Back-pressure: hybrid spin → futex. Writers spin briefly, then
+//!     `futex_wait` on `read_head` until the reader advances it. On non-Linux
+//!     platforms, falls back to spin + yield.
+//!   - `capacity` (number of slots) and `concurrent_window` (max in-flight writes)
+//!     are separate: a large capacity spreads slots across cache lines, while a
+//!     smaller window controls back-pressure tightness.
 //!
 //! The buffer is generic over the element type `T`.
 
@@ -32,15 +36,17 @@ struct Slot<T> {
 /// - `drain`: called by exactly one reader thread (consumer).
 pub struct RingBuffer<T> {
     slots: Box<[Slot<T>]>,
-    /// Buffer capacity (= concurrent window size). Always a power of two.
+    /// Number of slots. Always a power of two.
     capacity: u64,
+    /// Maximum number of in-flight writes before back-pressure kicks in.
+    /// `concurrent_window <= capacity`.
+    concurrent_window: u64,
     /// Monotonically increasing write sequence number.
     /// Writers `fetch_add(1)` to reserve a slot.
-    write_sn: AtomicU64,
+    write_head: AtomicU64,
     /// Contiguous completion frontier, advanced by the single reader.
-    /// All slots with sn < read_sn have been consumed.
-    /// Writers check `write_sn - read_sn < capacity` for back-pressure.
-    read_sn: AtomicU64,
+    /// All slots with sn < read_head have been consumed.
+    read_head: AtomicU64,
 }
 
 unsafe impl<T: Send> Send for RingBuffer<T> {}
@@ -49,11 +55,13 @@ unsafe impl<T: Send> Sync for RingBuffer<T> {}
 impl<T> RingBuffer<T> {
     /// Create a new ring buffer.
     ///
-    /// `min_capacity` is the concurrent window size — the maximum number of
-    /// in-flight items between writers and the reader. Rounded up to the next
-    /// power of two.
-    pub fn new(min_capacity: usize) -> Self {
+    /// - `min_capacity`: number of slots, rounded up to the next power of two.
+    /// - `concurrent_window`: max in-flight writes before back-pressure.
+    ///   Clamped to `capacity`. A smaller window means tighter back-pressure
+    ///   but less risk of writers contending on the same cache lines.
+    pub fn new(min_capacity: usize, concurrent_window: usize) -> Self {
         let capacity = min_capacity.next_power_of_two().max(2) as u64;
+        let concurrent_window = (concurrent_window as u64).min(capacity);
 
         let mut slots = Vec::with_capacity(capacity as usize);
         for _ in 0..capacity {
@@ -66,8 +74,9 @@ impl<T> RingBuffer<T> {
         RingBuffer {
             slots: slots.into_boxed_slice(),
             capacity,
-            write_sn: AtomicU64::new(0),
-            read_sn: AtomicU64::new(0),
+            concurrent_window,
+            write_head: AtomicU64::new(0),
+            read_head: AtomicU64::new(0),
         }
     }
 
@@ -79,34 +88,41 @@ impl<T> RingBuffer<T> {
     /// Push a value into the ring buffer.
     ///
     /// Lock-free. Multiple threads may call `push` concurrently.
-    /// If the concurrent window is full, spins until the reader advances.
+    /// If the concurrent window is full, hybrid spin → futex until the reader advances.
     pub fn push(&self, value: T) {
         // 1. Reserve a slot atomically.
-        let sn = self.write_sn.fetch_add(1, Ordering::Relaxed);
-        let idx = (sn & self.mask()) as usize;
+        let seq = self.write_head.fetch_add(1, Ordering::Relaxed);
+        let idx = (seq & self.mask()) as usize;
 
         // 2. Back-pressure: wait until within the concurrent window.
-        //    Ensures we don't lap the reader: write_sn - read_sn < capacity.
+        //    Spin briefly for low-latency, then futex_wait to avoid burning CPU.
         let mut spin = 0u32;
-        while sn.wrapping_sub(self.read_sn.load(Ordering::Acquire)) >= self.capacity {
-            backoff(spin);
-            spin = spin.saturating_add(1);
+        while seq.wrapping_sub(self.read_head.load(Ordering::Acquire)) >= self.concurrent_window {
+            if spin < 6 {
+                for _ in 0..(1 << spin) {
+                    std::hint::spin_loop();
+                }
+                spin += 1;
+            } else {
+                // Block until read_head changes.
+                // On Linux: futex_wait on the low 32 bits of read_head.
+                // On other platforms: yield.
+                wait_on_read_head(&self.read_head);
+            }
         }
 
-        // 3. Mark slot as WRITING — signals to the reader that this slot is in use.
+        // 3. Transition EMPTY → WRITING (we own this slot now via fetch_add).
         self.slots[idx].status.store(WRITING, Ordering::Relaxed);
 
         // 4. Write data into the slot.
-        // SAFETY: We have exclusive access to this slot:
-        //   - Unique sn via fetch_add means no other writer targets this idx.
-        //   - Window check guarantees the reader has consumed past this slot.
+        // SAFETY: We have exclusive access — no other writer targets this idx
+        // (unique seq via fetch_add + window ensures no wrap-around collision).
+        // The reader won't touch a WRITING slot.
         unsafe {
             *self.slots[idx].value.get() = Some(value);
         }
 
-        // 5. Mark slot as READY, making it visible to the reader.
-        //    Release ordering ensures the data write is visible before the
-        //    reader sees READY.
+        // 5. Transition WRITING → READY, making it visible to the reader.
         self.slots[idx].status.store(READY, Ordering::Release);
     }
 
@@ -114,7 +130,7 @@ impl<T> RingBuffer<T> {
     ///
     /// **Must be called from a single reader thread.**
     ///
-    /// Scans from `read_sn`, stopping at the first non-READY slot (gap
+    /// Scans from `read_head`, stopping at the first non-READY slot (gap
     /// where a writer hasn't finished yet). This is identical to MySQL's
     /// `log_writer` thread scanning `recent_written`.
     pub fn drain(&self) -> RingBufferDrain<'_, T> {
@@ -123,8 +139,8 @@ impl<T> RingBuffer<T> {
 
     /// Returns `true` if no items are ready to be consumed.
     pub fn is_empty(&self) -> bool {
-        let rsn = self.read_sn.load(Ordering::Relaxed);
-        let wsn = self.write_sn.load(Ordering::Relaxed);
+        let rsn = self.read_head.load(Ordering::Relaxed);
+        let wsn = self.write_head.load(Ordering::Relaxed);
         if rsn == wsn {
             return true;
         }
@@ -134,14 +150,19 @@ impl<T> RingBuffer<T> {
 
     /// Number of reserved but unconsumed items (includes in-flight writes).
     pub fn len(&self) -> usize {
-        let rsn = self.read_sn.load(Ordering::Relaxed);
-        let wsn = self.write_sn.load(Ordering::Relaxed);
+        let rsn = self.read_head.load(Ordering::Relaxed);
+        let wsn = self.write_head.load(Ordering::Relaxed);
         wsn.wrapping_sub(rsn) as usize
     }
 
-    /// The concurrent window size (always a power of two).
+    /// Number of slots (always a power of two).
     pub fn capacity(&self) -> usize {
         self.capacity as usize
+    }
+
+    /// Max in-flight writes before back-pressure.
+    pub fn concurrent_window(&self) -> usize {
+        self.concurrent_window as usize
     }
 }
 
@@ -156,8 +177,8 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
     type Item = T;
 
     fn next(&mut self) -> Option<T> {
-        let rsn = self.ring.read_sn.load(Ordering::Relaxed);
-        let wsn = self.ring.write_sn.load(Ordering::Relaxed);
+        let rsn = self.ring.read_head.load(Ordering::Relaxed);
+        let wsn = self.ring.write_head.load(Ordering::Relaxed);
 
         if rsn == wsn {
             return None; // buffer empty
@@ -177,8 +198,11 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
         self.ring.slots[idx].status.store(EMPTY, Ordering::Release);
 
         // Advance read frontier. The Release here pairs with writers'
-        // Acquire on read_sn for back-pressure.
-        self.ring.read_sn.store(rsn + 1, Ordering::Release);
+        // Acquire on read_head for back-pressure.
+        self.ring.read_head.store(rsn + 1, Ordering::Release);
+
+        // Wake one writer that may be blocked on back-pressure.
+        wake_on_read_head(&self.ring.read_head);
 
         value
     }
@@ -194,15 +218,50 @@ impl<T: Send> MpscQueue<T> for RingBuffer<T> {
     }
 }
 
+/// Block until `read_head` changes. Uses futex on Linux, yield elsewhere.
+#[cfg(target_os = "linux")]
 #[inline]
-fn backoff(spin: u32) {
-    if spin < 6 {
-        for _ in 0..(1 << spin) {
-            std::hint::spin_loop();
-        }
-    } else {
-        std::thread::yield_now();
+fn wait_on_read_head(read_head: &AtomicU64) {
+    // futex operates on u32. On little-endian x86_64, the low 32 bits of
+    // the AtomicU64 are at the base address — sufficient for change detection
+    // as long as we don't wrap 2^32 during a single wait (practically impossible).
+    let current_low = read_head.load(Ordering::Relaxed) as u32;
+    unsafe {
+        libc::syscall(
+            libc::SYS_futex,
+            read_head as *const AtomicU64 as *const u32,
+            libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
+            current_low,
+            std::ptr::null::<libc::timespec>(),
+        );
     }
+    // Spurious wakeups are fine — the caller re-checks the condition.
+}
+
+#[cfg(not(target_os = "linux"))]
+#[inline]
+fn wait_on_read_head(_read_head: &AtomicU64) {
+    std::thread::yield_now();
+}
+
+/// Wake one writer blocked on `read_head` via futex.
+#[cfg(target_os = "linux")]
+#[inline]
+fn wake_on_read_head(read_head: &AtomicU64) {
+    unsafe {
+        libc::syscall(
+            libc::SYS_futex,
+            read_head as *const AtomicU64 as *const u32,
+            libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG,
+            1, // wake at most 1 waiter
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[inline]
+fn wake_on_read_head(_read_head: &AtomicU64) {
+    // No-op on non-Linux — writers use yield, no blocked threads to wake.
 }
 
 #[cfg(test)]
@@ -212,7 +271,7 @@ mod tests {
 
     #[test]
     fn single_thread_push_drain() {
-        let rb = RingBuffer::new(4);
+        let rb = RingBuffer::new(4, 4);
         rb.push(10);
         rb.push(20);
         rb.push(30);
@@ -225,7 +284,7 @@ mod tests {
 
     #[test]
     fn wraps_around() {
-        let rb = RingBuffer::new(4);
+        let rb = RingBuffer::new(4, 4);
 
         for round in 0..3 {
             let base = round * 4;
@@ -241,7 +300,7 @@ mod tests {
 
     #[test]
     fn concurrent_writers_single_reader() {
-        let rb = Arc::new(RingBuffer::new(1024));
+        let rb = Arc::new(RingBuffer::new(1024, 1024));
         let n_writers = 8;
         let n_per_writer = 1000;
 
@@ -293,7 +352,7 @@ mod tests {
 
     #[test]
     fn back_pressure_full_window() {
-        let rb = Arc::new(RingBuffer::new(4));
+        let rb = Arc::new(RingBuffer::new(4, 4));
 
         rb.push(1);
         rb.push(2);
@@ -321,7 +380,7 @@ mod tests {
     fn drain_stops_at_gap() {
         use std::sync::Barrier;
 
-        let rb = Arc::new(RingBuffer::new(64));
+        let rb = Arc::new(RingBuffer::new(64, 64));
 
         // Push one complete item
         rb.push(1);
@@ -332,7 +391,7 @@ mod tests {
         let barrier2 = Arc::clone(&barrier);
         let handle = std::thread::spawn(move || {
             // Reserve slot
-            let sn = rb2.write_sn.fetch_add(1, Ordering::Relaxed);
+            let sn = rb2.write_head.fetch_add(1, Ordering::Relaxed);
             let idx = (sn & rb2.mask()) as usize;
 
             // Write data but don't set READY → gap (stays at WRITING)
@@ -366,20 +425,20 @@ mod tests {
 
     #[test]
     fn capacity_rounds_up() {
-        let rb = RingBuffer::<i32>::new(3);
+        let rb = RingBuffer::<i32>::new(3, 3);
         assert_eq!(rb.capacity(), 4);
 
-        let rb = RingBuffer::<i32>::new(1);
+        let rb = RingBuffer::<i32>::new(1, 1);
         assert_eq!(rb.capacity(), 2);
 
-        let rb = RingBuffer::<i32>::new(8);
+        let rb = RingBuffer::<i32>::new(8, 8);
         assert_eq!(rb.capacity(), 8);
     }
 
     #[test]
     fn small_window_high_contention() {
         // Small window forces frequent back-pressure under contention.
-        let rb = Arc::new(RingBuffer::new(16));
+        let rb = Arc::new(RingBuffer::new(16, 16));
         let n_writers = 4;
         let n_per_writer = 5_000;
 
@@ -424,7 +483,7 @@ mod tests {
 
     #[test]
     fn stress_test() {
-        let rb = Arc::new(RingBuffer::new(256));
+        let rb = Arc::new(RingBuffer::new(256, 256));
         let n_writers = 4;
         let n_per_writer = 50_000;
 
