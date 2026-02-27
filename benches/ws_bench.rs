@@ -13,19 +13,15 @@
 //   - minato_ringbuf (io_uring + RingBuffer queue) — Linux only
 //   - minato_mutex (io_uring + MutexVec queue) — Linux only
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use futures_util::{SinkExt, StreamExt};
 
 type WsSink = futures_util::stream::SplitSink<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     tungstenite::Message,
 >;
 type WsStream = futures_util::stream::SplitStream<
-    tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
 >;
 
 // ---------------------------------------------------------------------------
@@ -42,10 +38,10 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
             use axum::{
+                Router,
                 extract::ws::{Message, WebSocket, WebSocketUpgrade},
                 response::IntoResponse,
                 routing::get,
-                Router,
             };
 
             async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
@@ -76,6 +72,68 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
     addr
 }
 
+type AxumPushTx = tokio::sync::broadcast::Sender<String>;
+
+fn start_axum_broadcast_server() -> (std::net::SocketAddr, AxumPushTx) {
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind");
+    let addr = listener.local_addr().unwrap();
+    let (push_tx, _push_rx) = tokio::sync::broadcast::channel::<String>(8192);
+
+    let server_tx = push_tx.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(6)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async move {
+            use axum::{
+                Router,
+                extract::ws::{Message, WebSocket, WebSocketUpgrade},
+                response::IntoResponse,
+                routing::get,
+            };
+            use futures_util::{SinkExt, StreamExt};
+
+            async fn ws_handler(ws: WebSocketUpgrade, tx: AxumPushTx) -> impl IntoResponse {
+                ws.on_upgrade(move |socket| handle_socket(socket, tx))
+            }
+
+            async fn handle_socket(socket: WebSocket, tx: AxumPushTx) {
+                let (mut sink, mut stream) = socket.split();
+                let mut rx = tx.subscribe();
+
+                let send_task = tokio::spawn(async move {
+                    while let Ok(payload) = rx.recv().await {
+                        if sink.send(Message::Text(payload.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+
+                while let Some(_msg) = stream.next().await {}
+                send_task.abort();
+            }
+
+            let app = Router::new().route(
+                "/",
+                get({
+                    let tx = server_tx.clone();
+                    move |ws| ws_handler(ws, tx.clone())
+                }),
+            );
+
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
+        });
+    });
+
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    (addr, push_tx)
+}
 // ---------------------------------------------------------------------------
 // minato echo server (Linux only)
 // ---------------------------------------------------------------------------
@@ -87,7 +145,7 @@ fn start_minato_echo_server(
     use minato::adapter::matchit_router::MatchitHttpAdapter;
     use minato::net::conn_manager::ConnManager;
     use minato::net::handler::{HttpAction, WsHandler, WsSender};
-    use minato::net::server::{create_listeners, ServerConfig};
+    use minato::net::server::{ServerConfig, create_listeners};
     use minato::protocol::http::HttpResponse;
     use minato::protocol::ws::text_message;
     use minato::runtime::io_uring::IoUringConfig;
@@ -152,9 +210,8 @@ fn start_minato_echo_server(
         let pw = Arc::clone(&pending_writes);
 
         std::thread::spawn(move || {
-            let mut conn_manager =
-                ConnManager::new(io_uring_config, listener, pw)
-                    .expect("Failed to create ConnManager");
+            let mut conn_manager = ConnManager::new(io_uring_config, listener, pw)
+                .expect("Failed to create ConnManager");
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());
         });
     }
@@ -172,7 +229,9 @@ fn start_minato_echo_server(
 
 #[cfg(target_os = "linux")]
 type SharedSenders = std::sync::Arc<
-    std::sync::Mutex<std::collections::HashMap<usize, std::sync::Arc<dyn minato::net::handler::WsSender>>>,
+    std::sync::Mutex<
+        std::collections::HashMap<usize, std::sync::Arc<dyn minato::net::handler::WsSender>>,
+    >,
 >;
 
 #[cfg(target_os = "linux")]
@@ -182,7 +241,7 @@ fn start_minato_broadcast_server(
     use minato::adapter::matchit_router::MatchitHttpAdapter;
     use minato::net::conn_manager::ConnManager;
     use minato::net::handler::{HttpAction, WsHandler, WsSender};
-    use minato::net::server::{create_listeners, ServerConfig};
+    use minato::net::server::{ServerConfig, create_listeners};
     use minato::protocol::http::HttpResponse;
     use minato::runtime::io_uring::IoUringConfig;
     use std::collections::HashMap;
@@ -245,9 +304,8 @@ fn start_minato_broadcast_server(
         let pw = Arc::clone(&pending_writes);
 
         std::thread::spawn(move || {
-            let mut conn_manager =
-                ConnManager::new(io_uring_config, listener, pw)
-                    .expect("Failed to create ConnManager");
+            let mut conn_manager = ConnManager::new(io_uring_config, listener, pw)
+                .expect("Failed to create ConnManager");
             conn_manager.run(http_h.as_ref(), ws_h.as_ref());
         });
     }
@@ -260,10 +318,7 @@ fn start_minato_broadcast_server(
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn ws_connect(
-    rt: &tokio::runtime::Runtime,
-    addr: std::net::SocketAddr,
-) -> (WsSink, WsStream) {
+fn ws_connect(rt: &tokio::runtime::Runtime, addr: std::net::SocketAddr) -> (WsSink, WsStream) {
     rt.block_on(async move {
         use tokio_tungstenite::connect_async;
         let url = format!("ws://{}/", addr);
@@ -287,7 +342,6 @@ fn ws_connect_many(
 // ---------------------------------------------------------------------------
 
 fn bench_ws_pingpong(c: &mut Criterion) {
-
     let n_messages: usize = 100;
     let n_conns: usize = 10;
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -312,9 +366,9 @@ fn bench_ws_pingpong(c: &mut Criterion) {
 
         #[cfg(target_os = "linux")]
         {
-            let rb_addr = start_minato_echo_server(
-                std::sync::Arc::new(minato::queue::RingBuffer::new(4096, 4096)),
-            );
+            let rb_addr = start_minato_echo_server(std::sync::Arc::new(
+                minato::queue::RingBuffer::new(4096, 4096),
+            ));
             let (mut rb_sink, mut rb_stream) = ws_connect(&rt, rb_addr);
             group.bench_function("minato_ringbuf", |b| {
                 b.iter(|| {
@@ -328,9 +382,9 @@ fn bench_ws_pingpong(c: &mut Criterion) {
                 });
             });
 
-            let mv_addr = start_minato_echo_server(
-                std::sync::Arc::new(minato::queue::MutexVecQueue::new(4096)),
-            );
+            let mv_addr = start_minato_echo_server(std::sync::Arc::new(
+                minato::queue::MutexVecQueue::new(4096),
+            ));
             let (mut mv_sink, mut mv_stream) = ws_connect(&rt, mv_addr);
             group.bench_function("minato_mutex", |b| {
                 b.iter(|| {
@@ -371,9 +425,9 @@ fn bench_ws_pingpong(c: &mut Criterion) {
 
         #[cfg(target_os = "linux")]
         {
-            let rb_addr = start_minato_echo_server(
-                std::sync::Arc::new(minato::queue::RingBuffer::new(4096, 4096)),
-            );
+            let rb_addr = start_minato_echo_server(std::sync::Arc::new(
+                minato::queue::RingBuffer::new(4096, 4096),
+            ));
             let mut rb_conns = ws_connect_many(&rt, rb_addr, n_conns);
             group.bench_function("minato_ringbuf", |b| {
                 b.iter(|| {
@@ -390,9 +444,9 @@ fn bench_ws_pingpong(c: &mut Criterion) {
                 });
             });
 
-            let mv_addr = start_minato_echo_server(
-                std::sync::Arc::new(minato::queue::MutexVecQueue::new(4096)),
-            );
+            let mv_addr = start_minato_echo_server(std::sync::Arc::new(
+                minato::queue::MutexVecQueue::new(4096),
+            ));
             let mut mv_conns = ws_connect_many(&rt, mv_addr, n_conns);
             group.bench_function("minato_mutex", |b| {
                 b.iter(|| {
@@ -428,35 +482,42 @@ fn bench_ws_broadcast(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("ws_broadcast");
 
-    // Helper: run one broadcast iteration
-    // - senders: Arc<WsSender> per connection, grabbed from shared state
-    // - streams: client-side readers draining in background
+    // Helper: run one broadcast iteration (true fan-out, same as axum).
+    // Each of n_writers threads sends n_messages, and each message is
+    // delivered to ALL connections — matching axum's broadcast semantics.
     fn run_broadcast(
         rt: &tokio::runtime::Runtime,
         senders: &[std::sync::Arc<dyn minato::net::handler::WsSender>],
         streams: &mut [WsStream],
+        n_writers: usize,
         n_messages: usize,
     ) {
         use futures_util::stream::select_all::SelectAll;
 
-        let n = senders.len();
-        let total_expected = n * n_messages;
-        let barrier = Arc::new(Barrier::new(n + 1)); // n writers + 1 main
+        let n_conns = senders.len();
+        // Each writer sends n_messages, each fanning out to n_conns connections
+        let total_expected = n_writers * n_messages * n_conns;
+        let barrier = Arc::new(Barrier::new(n_writers + 1));
 
-        // Spawn writer threads: each thread sends n_messages to its connection
+        // Spawn writer threads: each thread broadcasts n_messages to ALL connections
         let mut handles = Vec::new();
-        for sender in senders.iter() {
-            let sender = Arc::clone(sender);
+        let senders_arc: Arc<[Arc<dyn minato::net::handler::WsSender>]> =
+            Arc::from(senders.to_vec().into_boxed_slice());
+
+        for w in 0..n_writers {
+            let senders = Arc::clone(&senders_arc);
             let barrier = Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 let messages: Vec<websocket_codec::Message> = (0..n_messages)
-                    .map(|i| text_message(&format!("broadcast-{}", i)))
+                    .map(|i| text_message(&format!("broadcast-{}-{}", w, i)))
                     .collect();
 
                 barrier.wait(); // sync start
 
                 for msg in &messages {
-                    sender.send(msg);
+                    for sender in senders.iter() {
+                        sender.send(msg);
+                    }
                 }
             }));
         }
@@ -465,8 +526,6 @@ fn bench_ws_broadcast(c: &mut Criterion) {
         barrier.wait();
 
         // Drain client-side: multiplex all streams with select_all
-        // This reads from whichever stream has data ready, avoiding
-        // sequential polling and TCP flow control deadlocks.
         let mut received = 0usize;
         rt.block_on(async {
             let mut merged = SelectAll::new();
@@ -487,51 +546,104 @@ fn bench_ws_broadcast(c: &mut Criterion) {
 
     // --- minato with RingBuffer ---
     {
-        let (rb_addr, rb_senders_map) = start_minato_broadcast_server(
-            Arc::new(minato::queue::RingBuffer::new(4096, 4096)),
-        );
+        let (rb_addr, rb_senders_map) =
+            start_minato_broadcast_server(Arc::new(minato::queue::RingBuffer::new(4096, 4096)));
         let mut rb_conns = ws_connect_many(&rt, rb_addr, n_conns);
 
         // Wait for all on_open callbacks
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        let rb_senders: Vec<Arc<dyn minato::net::handler::WsSender>> = {
-            rb_senders_map.lock().unwrap().values().cloned().collect()
-        };
-        assert_eq!(rb_senders.len(), n_conns, "Not all ringbuf connections registered");
+        let rb_senders: Vec<Arc<dyn minato::net::handler::WsSender>> =
+            { rb_senders_map.lock().unwrap().values().cloned().collect() };
+        assert_eq!(
+            rb_senders.len(),
+            n_conns,
+            "Not all ringbuf connections registered"
+        );
 
         let mut rb_streams: Vec<WsStream> = rb_conns.drain(..).map(|(_, s)| s).collect();
 
         group.bench_function("minato_ringbuf", |b| {
             b.iter(|| {
-                run_broadcast(&rt, &rb_senders, &mut rb_streams, n_messages);
+                run_broadcast(&rt, &rb_senders, &mut rb_streams, n_conns, n_messages);
             });
         });
     }
 
     // --- minato with MutexVec ---
     {
-        let (mv_addr, mv_senders_map) = start_minato_broadcast_server(
-            Arc::new(minato::queue::MutexVecQueue::new(4096)),
-        );
+        let (mv_addr, mv_senders_map) =
+            start_minato_broadcast_server(Arc::new(minato::queue::MutexVecQueue::new(4096)));
         let mut mv_conns = ws_connect_many(&rt, mv_addr, n_conns);
 
         std::thread::sleep(std::time::Duration::from_millis(100));
 
-        let mv_senders: Vec<Arc<dyn minato::net::handler::WsSender>> = {
-            mv_senders_map.lock().unwrap().values().cloned().collect()
-        };
-        assert_eq!(mv_senders.len(), n_conns, "Not all mutex connections registered");
+        let mv_senders: Vec<Arc<dyn minato::net::handler::WsSender>> =
+            { mv_senders_map.lock().unwrap().values().cloned().collect() };
+        assert_eq!(
+            mv_senders.len(),
+            n_conns,
+            "Not all mutex connections registered"
+        );
 
         let mut mv_streams: Vec<WsStream> = mv_conns.drain(..).map(|(_, s)| s).collect();
 
         group.bench_function("minato_mutex", |b| {
             b.iter(|| {
-                run_broadcast(&rt, &mv_senders, &mut mv_streams, n_messages);
+                run_broadcast(&rt, &mv_senders, &mut mv_streams, n_conns, n_messages);
             });
         });
     }
 
+    // --- minato with Axum (baseline sanity check) ---
+    {
+        use futures_util::stream::select_all::SelectAll;
+        use std::sync::{Arc, Barrier};
+
+        let (axum_addr, axum_push) = start_axum_broadcast_server();
+        let mut axum_conns = ws_connect_many(&rt, axum_addr, n_conns);
+        let mut axum_streams: Vec<WsStream> = axum_conns.drain(..).map(|(_, s)| s).collect();
+
+        group.bench_function("axum", |b| {
+            b.iter(|| {
+                let n_writers = n_conns;
+                let total_expected = n_conns * n_writers * n_messages; // fan-out
+
+                let barrier = Arc::new(Barrier::new(n_writers + 1));
+                let mut handles = Vec::with_capacity(n_writers);
+
+                for w in 0..n_writers {
+                    let tx = axum_push.clone();
+                    let barrier = Arc::clone(&barrier);
+                    handles.push(std::thread::spawn(move || {
+                        barrier.wait();
+                        for i in 0..n_messages {
+                            let _ = tx.send(format!("broadcast-{}-{}", w, i));
+                        }
+                    }));
+                }
+
+                barrier.wait();
+
+                let mut received = 0usize;
+                rt.block_on(async {
+                    let mut merged = SelectAll::new();
+                    for stream in axum_streams.iter_mut() {
+                        merged.push(stream);
+                    }
+                    while received < total_expected {
+                        if let Some(Ok(_)) = merged.next().await {
+                            received += 1;
+                        }
+                    }
+                });
+
+                for h in handles {
+                    h.join().unwrap();
+                }
+            });
+        });
+    }
     group.finish();
 }
 

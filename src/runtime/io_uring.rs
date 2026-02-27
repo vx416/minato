@@ -183,9 +183,14 @@ impl IoUringRuntime {
     }
 
     pub fn submit_op(&mut self, fd: RawFd, mut op: OpContext, offset: u64) -> io::Result<()> {
+        // Flush the SQ before it overflows so the push below always succeeds.
+        if self.ring.submission().is_full() {
+            self.submit()?;
+        }
+
         if op.op_type == OpType::Read {
             let data_len = op.data.len();
-            let data_ptr = op.data.as_mut_ptr(); // Get the underlying pointer
+            let data_ptr = op.data.as_mut_ptr();
             let user_data = self.buffers.insert(op) as u64;
             let read_op = opcode::Read::new(types::Fd(fd), data_ptr, data_len as u32)
                 .offset(offset)
@@ -199,7 +204,7 @@ impl IoUringRuntime {
             }
         } else if op.op_type == OpType::Write {
             let data_len = op.data.len();
-            let data_ptr = op.data.as_mut_ptr(); // Get the underlying pointer
+            let data_ptr = op.data.as_mut_ptr();
             let user_data = self.buffers.insert(op) as u64;
 
             let write_op = opcode::Write::new(types::Fd(fd), data_ptr, data_len as u32)

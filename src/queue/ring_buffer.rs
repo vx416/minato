@@ -19,7 +19,7 @@
 
 use super::MpscQueue;
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 const EMPTY: u8 = 0;
 const WRITING: u8 = 1;
@@ -175,7 +175,11 @@ impl<T> RingBuffer<T> {
             // Writers that saw the old read_head may have hit back-pressure.
             let current_wsn = self.write_head.load(Ordering::Acquire);
             if current_wsn.wrapping_sub(rsn) >= self.concurrent_window {
-                wake_on_read_head(&self.read_head);
+                // Number of writers that were beyond the window (potentially blocked).
+                let blocked = current_wsn.wrapping_sub(rsn + self.concurrent_window) + 1;
+                // Wake at most the number of slots we freed.
+                let to_wake = blocked.min(count);
+                wake_on_read_head(&self.read_head, to_wake);
             }
         }
 
@@ -255,16 +259,16 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
         // If write_head - read_head >= concurrent_window, at least one writer
         // could be waiting on futex. We read write_head here (before store)
         // to avoid a syscall on every drain when the buffer is not full.
-        let may_have_waiters =
-            wsn.wrapping_sub(rsn) >= self.ring.concurrent_window;
+        let may_have_waiters = wsn.wrapping_sub(rsn) >= self.ring.concurrent_window;
 
         // Advance read frontier. The Release here pairs with writers'
         // Acquire on read_head for back-pressure.
         self.ring.read_head.store(rsn + 1, Ordering::Release);
 
         // Only wake if writers might be blocked.
+        // drain() advances by 1, so wake at most 1.
         if may_have_waiters {
-            wake_on_read_head(&self.ring.read_head);
+            wake_on_read_head(&self.ring.read_head, 1);
         }
 
         value
@@ -307,23 +311,23 @@ fn wait_on_read_head(_read_head: &AtomicU64) {
     std::thread::yield_now();
 }
 
-/// Wake one writer blocked on `read_head` via futex.
+/// Wake up to `n` writers blocked on `read_head` via futex.
 #[cfg(target_os = "linux")]
 #[inline]
-fn wake_on_read_head(read_head: &AtomicU64) {
+fn wake_on_read_head(read_head: &AtomicU64, n: u64) {
     unsafe {
         libc::syscall(
             libc::SYS_futex,
             read_head as *const AtomicU64 as *const u32,
             libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG,
-            1, // wake at most 1 waiter
+            n as i32,
         );
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 #[inline]
-fn wake_on_read_head(_read_head: &AtomicU64) {
+fn wake_on_read_head(_read_head: &AtomicU64, _n: u64) {
     // No-op on non-Linux — writers use yield, no blocked threads to wake.
 }
 
@@ -343,6 +347,14 @@ mod tests {
         assert_eq!(items, vec![10, 20, 30]);
 
         assert!(rb.drain().next().is_none());
+
+        rb.push(11);
+        rb.push(12);
+        rb.push(13);
+        let mut items2: Vec<usize> = Vec::new();
+        rb.drain_batch(&mut items2);
+
+        assert_eq!(items2, vec![11, 12, 13]);
     }
 
     #[test]
@@ -358,12 +370,21 @@ mod tests {
 
             let items: Vec<_> = rb.drain().collect();
             assert_eq!(items, vec![base, base + 1, base + 2, base + 3]);
+
+            rb.push(base + 4);
+            rb.push(base + 5);
+            rb.push(base + 6);
+            rb.push(base + 7);
+
+            let mut items2 = vec![];
+            rb.drain_batch(&mut items2);
+            assert_eq!(items2, vec![base + 4, base + 5, base + 6, base + 7]);
         }
     }
 
     #[test]
     fn concurrent_writers_single_reader() {
-        let rb = Arc::new(RingBuffer::new(1024, 1024));
+        let rb = Arc::new(RingBuffer::new(512, 100));
         let n_writers = 8;
         let n_per_writer = 1000;
 
@@ -381,9 +402,9 @@ mod tests {
         let total = n_writers * n_per_writer;
 
         while collected.len() < total {
-            collected.extend(rb.drain());
+            rb.drain_batch(&mut collected);
             if collected.len() < total {
-                std::thread::yield_now();
+                std::thread::sleep(std::time::Duration::from_micros(10));
             }
         }
 
@@ -400,7 +421,12 @@ mod tests {
             per_writer[*writer_id].push(*i);
         }
         for (writer_id, seq) in per_writer.iter().enumerate() {
-            assert_eq!(seq.len(), n_per_writer, "writer {} missing items", writer_id);
+            assert_eq!(
+                seq.len(),
+                n_per_writer,
+                "writer {} missing items",
+                writer_id
+            );
             for w in seq.windows(2) {
                 assert!(
                     w[0] < w[1],
@@ -430,13 +456,18 @@ mod tests {
 
         std::thread::sleep(std::time::Duration::from_millis(10));
 
-        let first = rb.drain().next();
-        assert_eq!(first, Some(1));
-
+        assert_eq!(
+            handle.is_finished(),
+            false,
+            "writer should be blocked on full window"
+        );
+        let mut items = Vec::new();
+        rb.drain_batch(&mut items);
+        assert_eq!(items, vec![1, 2, 3, 4], "drain should get all 4 items");
         handle.join().unwrap();
 
         let rest: Vec<_> = rb.drain().collect();
-        assert_eq!(rest, vec![2, 3, 4, 5]);
+        assert_eq!(rest, vec![5]);
     }
 
     #[test]
@@ -475,7 +506,8 @@ mod tests {
         barrier.wait();
 
         // Drain should only get item 1, stopping at the gap
-        let items: Vec<_> = rb.drain().collect();
+        let mut items: Vec<_> = Vec::new();
+        rb.drain_batch(&mut items);
         assert_eq!(items, vec![1]);
 
         barrier.wait();
@@ -519,9 +551,9 @@ mod tests {
         let mut collected = Vec::with_capacity(total);
 
         while collected.len() < total {
-            collected.extend(rb.drain());
+            rb.drain_batch(&mut collected);
             if collected.len() < total {
-                std::thread::yield_now();
+                std::thread::sleep(std::time::Duration::from_micros(10));
             }
         }
 
@@ -539,7 +571,13 @@ mod tests {
         for (wid, seq) in per_writer.iter().enumerate() {
             assert_eq!(seq.len(), n_per_writer, "writer {} missing items", wid);
             for w in seq.windows(2) {
-                assert!(w[0] < w[1], "writer {} out of order: {} >= {}", wid, w[0], w[1]);
+                assert!(
+                    w[0] < w[1],
+                    "writer {} out of order: {} >= {}",
+                    wid,
+                    w[0],
+                    w[1]
+                );
             }
         }
     }
@@ -566,7 +604,7 @@ mod tests {
         while collected.len() < total {
             collected.extend(rb.drain());
             if collected.len() < total {
-                std::hint::spin_loop();
+                std::thread::sleep(std::time::Duration::from_micros(10));
             }
         }
 

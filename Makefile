@@ -8,6 +8,10 @@ test:
 bench:
 	cargo bench
 
+.PHONY: bench-ws
+bench-ws:
+	cargo bench --bench ws_bench
+
 .PHONY: build
 build:
 	cargo build
@@ -36,3 +40,6 @@ vagrant-ssh:
 vagrant-destroy:
 	@echo "Halting Vagrant VM..."
 	@vagrant destroy -f
+
+vagrant-ssh-config:
+	vagrant ssh-config --host my-ubuntu-vm >> ~/.ssh/config

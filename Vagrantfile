@@ -49,12 +49,9 @@ Vagrant.configure("2") do |config|
         sudo tar -C /usr/local -xzf go${GO_VERSION}.linux-arm64.tar.gz
         rm go${GO_VERSION}.linux-arm64.tar.gz
 
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-        source $HOME/.cargo/env
-
         echo 'export PATH=$PATH:/usr/local/go/bin' >> /home/vagrant/.bashrc
         echo 'export GOPATH=$HOME/go' >> /home/vagrant/.bashrc
-        echo 'export PATH=$PATH:$GOPATH/bin' >> /home/vagrant/.bashrc            
+        echo 'export PATH=$PATH:$GOPATH/bin' >> /home/vagrant/.bashrc  
 
         curl -LO https://github.com/derailed/k9s/releases/download/v0.50.15/k9s_Linux_arm64.tar.gz
         tar -xzf k9s_Linux_arm64.tar.gz
@@ -62,17 +59,22 @@ Vagrant.configure("2") do |config|
         sudo chmod +x /usr/local/bin/k9s
 
         sudo mkdir -p /etc/apt/keyrings
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --yes --dearmor -o /etc/apt/keyrings/docker.gpg
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
         sudo apt-get update
         sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
         sudo usermod -aG docker vagrant      
-        curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.29/deb/Release.key  | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+        curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.29/deb/Release.key  | sudo gpg --yes --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
         echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.29/deb/ /" | sudo tee /etc/apt/sources.list.d/kubernetes.list
         sudo apt-get update
         sudo apt-get install -y kubectl
         
         curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
     SHELL
-  end  
+
+    vm.vm.provision "shell", privileged: false, inline: <<-SHELL
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        echo 'source $HOME/.cargo/env' >> ~/.bashrc
+    SHELL
+  end
 end
