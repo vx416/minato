@@ -1,22 +1,3 @@
-//! Lock-free MPSC ring buffer inspired by MySQL InnoDB's redo log buffer.
-//!
-//! Design:
-//!   - Multiple writers atomically reserve slots via `fetch_add` on `write_head`.
-//!   - Each slot has a 3-state lifecycle: `EMPTY` (0) → `WRITING` (1) → `READY` (2).
-//!   - Writers copy data into their reserved slot (WRITING), then mark it `READY`.
-//!   - A single reader (consumer) scans from `read_head` forward, consuming
-//!     contiguous `READY` slots. It stops at the first non-`READY` slot (gap),
-//!     preserving global FIFO order — identical to MySQL's `log_writer` thread
-//!     scanning the `recent_written` link buffer.
-//!   - Back-pressure: hybrid spin → futex. Writers spin briefly, then
-//!     `futex_wait` on `read_head` until the reader advances it. On non-Linux
-//!     platforms, falls back to spin + yield.
-//!   - `capacity` (number of slots) and `concurrent_window` (max in-flight writes)
-//!     are separate: a large capacity spreads slots across cache lines, while a
-//!     smaller window controls back-pressure tightness.
-//!
-//! The buffer is generic over the element type `T`.
-
 use super::MpscQueue;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -38,9 +19,6 @@ pub struct RingBuffer<T> {
     slots: Box<[Slot<T>]>,
     /// Number of slots. Always a power of two.
     capacity: u64,
-    /// Maximum number of in-flight writes before back-pressure kicks in.
-    /// `concurrent_window <= capacity`.
-    concurrent_window: u64,
     /// Monotonically increasing write sequence number.
     /// Writers `fetch_add(1)` to reserve a slot.
     write_head: AtomicU64,
@@ -56,12 +34,12 @@ impl<T> RingBuffer<T> {
     /// Create a new ring buffer.
     ///
     /// - `min_capacity`: number of slots, rounded up to the next power of two.
-    /// - `concurrent_window`: max in-flight writes before back-pressure.
+    /// - `capacity`: max in-flight writes before back-pressure.
     ///   Clamped to `capacity`. A smaller window means tighter back-pressure
     ///   but less risk of writers contending on the same cache lines.
-    pub fn new(min_capacity: usize, concurrent_window: usize) -> Self {
+    pub fn new(min_capacity: usize) -> Self {
         let capacity = min_capacity.next_power_of_two().max(2) as u64;
-        let concurrent_window = (concurrent_window as u64).min(capacity);
+        let capacity = (capacity as u64).min(capacity);
 
         let mut slots = Vec::with_capacity(capacity as usize);
         for _ in 0..capacity {
@@ -74,7 +52,6 @@ impl<T> RingBuffer<T> {
         RingBuffer {
             slots: slots.into_boxed_slice(),
             capacity,
-            concurrent_window,
             write_head: AtomicU64::new(0),
             read_head: AtomicU64::new(0),
         }
@@ -97,7 +74,7 @@ impl<T> RingBuffer<T> {
         // 2. Back-pressure: wait until within the concurrent window.
         //    Spin briefly for low-latency, then futex_wait to avoid burning CPU.
         let mut spin = 0u32;
-        while seq.wrapping_sub(self.read_head.load(Ordering::Acquire)) >= self.concurrent_window {
+        while seq.wrapping_sub(self.read_head.load(Ordering::Acquire)) >= self.capacity {
             if spin < 6 {
                 for _ in 0..(1 << spin) {
                     std::hint::spin_loop();
@@ -174,9 +151,9 @@ impl<T> RingBuffer<T> {
             // writers arrived during the batch and are now blocked on futex.
             // Writers that saw the old read_head may have hit back-pressure.
             let current_wsn = self.write_head.load(Ordering::Acquire);
-            if current_wsn.wrapping_sub(rsn) >= self.concurrent_window {
+            if current_wsn.wrapping_sub(rsn) >= self.capacity {
                 // Number of writers that were beyond the window (potentially blocked).
-                let blocked = current_wsn.wrapping_sub(rsn + self.concurrent_window) + 1;
+                let blocked = current_wsn.wrapping_sub(rsn + self.capacity) + 1;
                 // Wake at most the number of slots we freed.
                 let to_wake = blocked.min(count);
                 wake_on_read_head(&self.read_head, to_wake);
@@ -217,11 +194,6 @@ impl<T> RingBuffer<T> {
     pub fn capacity(&self) -> usize {
         self.capacity as usize
     }
-
-    /// Max in-flight writes before back-pressure.
-    pub fn concurrent_window(&self) -> usize {
-        self.concurrent_window as usize
-    }
 }
 
 /// Iterator returned by [`RingBuffer::drain`].
@@ -256,10 +228,10 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
         self.ring.slots[idx].status.store(EMPTY, Ordering::Release);
 
         // Check if writers might be blocked before advancing read_head.
-        // If write_head - read_head >= concurrent_window, at least one writer
+        // If write_head - read_head >= capacity, at least one writer
         // could be waiting on futex. We read write_head here (before store)
         // to avoid a syscall on every drain when the buffer is not full.
-        let may_have_waiters = wsn.wrapping_sub(rsn) >= self.ring.concurrent_window;
+        let may_have_waiters = wsn.wrapping_sub(rsn) >= self.ring.capacity;
 
         // Advance read frontier. The Release here pairs with writers'
         // Acquire on read_head for back-pressure.
@@ -338,7 +310,7 @@ mod tests {
 
     #[test]
     fn single_thread_push_drain() {
-        let rb = RingBuffer::new(4, 4);
+        let rb = RingBuffer::new(4);
         rb.push(10);
         rb.push(20);
         rb.push(30);
@@ -359,7 +331,7 @@ mod tests {
 
     #[test]
     fn wraps_around() {
-        let rb = RingBuffer::new(4, 4);
+        let rb = RingBuffer::new(4);
 
         for round in 0..3 {
             let base = round * 4;
@@ -384,7 +356,7 @@ mod tests {
 
     #[test]
     fn concurrent_writers_single_reader() {
-        let rb = Arc::new(RingBuffer::new(512, 100));
+        let rb = Arc::new(RingBuffer::new(512));
         let n_writers = 8;
         let n_per_writer = 1000;
 
@@ -441,7 +413,7 @@ mod tests {
 
     #[test]
     fn back_pressure_full_window() {
-        let rb = Arc::new(RingBuffer::new(4, 4));
+        let rb = Arc::new(RingBuffer::new(4));
 
         rb.push(1);
         rb.push(2);
@@ -474,7 +446,7 @@ mod tests {
     fn drain_stops_at_gap() {
         use std::sync::Barrier;
 
-        let rb = Arc::new(RingBuffer::new(64, 64));
+        let rb = Arc::new(RingBuffer::new(64));
 
         // Push one complete item
         rb.push(1);
@@ -520,20 +492,20 @@ mod tests {
 
     #[test]
     fn capacity_rounds_up() {
-        let rb = RingBuffer::<i32>::new(3, 3);
+        let rb = RingBuffer::<i32>::new(3);
         assert_eq!(rb.capacity(), 4);
 
-        let rb = RingBuffer::<i32>::new(1, 1);
+        let rb = RingBuffer::<i32>::new(1);
         assert_eq!(rb.capacity(), 2);
 
-        let rb = RingBuffer::<i32>::new(8, 8);
+        let rb = RingBuffer::<i32>::new(8);
         assert_eq!(rb.capacity(), 8);
     }
 
     #[test]
     fn small_window_high_contention() {
         // Small window forces frequent back-pressure under contention.
-        let rb = Arc::new(RingBuffer::new(16, 16));
+        let rb = Arc::new(RingBuffer::new(16));
         let n_writers = 4;
         let n_per_writer = 5_000;
 
@@ -584,7 +556,7 @@ mod tests {
 
     #[test]
     fn stress_test() {
-        let rb = Arc::new(RingBuffer::new(256, 256));
+        let rb = Arc::new(RingBuffer::new(256));
         let n_writers = 4;
         let n_per_writer = 50_000;
 

@@ -31,7 +31,7 @@ fn make_payload(conn_id: usize, seq: usize) -> Payload {
 // ---------------------------------------------------------------------------
 
 fn bench_ring_buffer(n_writers: usize) -> usize {
-    let rb = Arc::new(RingBuffer::new(4096, 4096));
+    let rb = Arc::new(RingBuffer::new(4096));
     let done = Arc::new(AtomicBool::new(false));
     let total = n_writers * ITEMS_PER_WRITER;
 
