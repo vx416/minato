@@ -63,6 +63,7 @@ impl WsSenderImpl {
 impl WsSender for WsSenderImpl {
     fn send(&self, message: &Message) {
         let encoded = encode_ws_frame(message);
+        self.wake();
         self.pending_writes.push(self.id, (self.id, encoded));
         self.wake();
     }
@@ -71,6 +72,7 @@ impl WsSender for WsSenderImpl {
         use crate::protocol::ws::close_message;
         let close = close_message(Some(1000), "");
         let encoded = encode_ws_frame(&close);
+        self.wake();
         self.pending_writes.push(self.id, (self.id, encoded));
         self.wake();
     }
@@ -542,7 +544,7 @@ mod tests {
         let mut manager = ConnManager::new(
             config,
             listener,
-            Arc::new(crate::queue::RingBuffer::new(4096, 256)),
+            Arc::new(crate::queue::RingBuffer::new(4096)),
         )
         .expect("Failed to create ConnManager");
 
@@ -551,7 +553,7 @@ mod tests {
 
         // Run manager in a thread
         let shutdown = Arc::clone(&manager.shutdown);
-        let manager_thread = thread::spawn(move || {
+        let _manager_thread = thread::spawn(move || {
             manager.run(&http_handler, &ws_handler);
         });
 
@@ -631,7 +633,7 @@ mod tests {
         let mut manager = ConnManager::new(
             config,
             listener,
-            Arc::new(crate::queue::RingBuffer::new(4096, 4096)),
+            Arc::new(crate::queue::RingBuffer::new(4096)),
         )
         .expect("Failed to create ConnManager");
         let shutdown = Arc::clone(&manager.shutdown);
@@ -793,7 +795,7 @@ mod tests {
         let mut manager = ConnManager::new(
             config,
             listener,
-            Arc::new(crate::queue::RingBuffer::new(4096, 256)),
+            Arc::new(crate::queue::RingBuffer::new(4096)),
         )
         .expect("Failed to create ConnManager");
 
@@ -801,7 +803,7 @@ mod tests {
         let ws_handler = TestWsHandler::new();
 
         let shutdown = Arc::clone(&manager.shutdown);
-        let manager_thread = thread::spawn(move || {
+        let _manager_thread = thread::spawn(move || {
             manager.run(&http_handler, &ws_handler);
         });
 

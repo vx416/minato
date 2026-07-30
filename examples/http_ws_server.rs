@@ -124,7 +124,7 @@ fn main() {
         };
 
         let pending_writes: std::sync::Arc<dyn minato::queue::MpscQueue<(usize, Vec<u8>)>> =
-            std::sync::Arc::new(minato::queue::RingBuffer::new(4096, 256));
+            std::sync::Arc::new(minato::queue::RingBuffer::new(4096));
 
         if let Err(e) = start(config, router, EchoWsHandler::new(), pending_writes) {
             tracing::error!(error = %e, "Server error");

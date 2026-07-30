@@ -1,13 +1,9 @@
 use super::MpscQueue;
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-
-const EMPTY: u8 = 0;
-const WRITING: u8 = 1;
-const READY: u8 = 2;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Slot<T> {
-    status: AtomicU8,
+    sequence: AtomicU64,
     value: UnsafeCell<Option<T>>,
 }
 
@@ -34,17 +30,13 @@ impl<T> RingBuffer<T> {
     /// Create a new ring buffer.
     ///
     /// - `min_capacity`: number of slots, rounded up to the next power of two.
-    /// - `capacity`: max in-flight writes before back-pressure.
-    ///   Clamped to `capacity`. A smaller window means tighter back-pressure
-    ///   but less risk of writers contending on the same cache lines.
     pub fn new(min_capacity: usize) -> Self {
         let capacity = min_capacity.next_power_of_two().max(2) as u64;
-        let capacity = (capacity as u64).min(capacity);
 
         let mut slots = Vec::with_capacity(capacity as usize);
-        for _ in 0..capacity {
+        for sequence in 0..capacity {
             slots.push(Slot {
-                status: AtomicU8::new(EMPTY),
+                sequence: AtomicU64::new(sequence),
                 value: UnsafeCell::new(None),
             });
         }
@@ -65,51 +57,51 @@ impl<T> RingBuffer<T> {
     /// Push a value into the ring buffer.
     ///
     /// Lock-free. Multiple threads may call `push` concurrently.
-    /// If the concurrent window is full, hybrid spin → futex until the reader advances.
+    /// If the target slot generation is not writable yet, hybrid spin → futex
+    /// until the reader advances.
     pub fn push(&self, value: T) {
         // 1. Reserve a slot atomically.
-        let seq = self.write_head.fetch_add(1, Ordering::Relaxed);
-        let idx = (seq & self.mask()) as usize;
+        let pos = self.write_head.fetch_add(1, Ordering::Relaxed);
+        let idx = (pos & self.mask()) as usize;
+        let slot = &self.slots[idx];
 
-        // 2. Back-pressure: wait until within the concurrent window.
+        // 2. Back-pressure: wait until this slot's generation is writable.
         //    Spin briefly for low-latency, then futex_wait to avoid burning CPU.
         let mut spin = 0u32;
-        while seq.wrapping_sub(self.read_head.load(Ordering::Acquire)) >= self.capacity {
+        while slot.sequence.load(Ordering::Acquire) != pos {
             if spin < 6 {
                 for _ in 0..(1 << spin) {
                     std::hint::spin_loop();
                 }
                 spin += 1;
             } else {
-                // Block until read_head changes.
-                // On Linux: futex_wait on the low 32 bits of read_head.
-                // On other platforms: yield.
-                wait_on_read_head(&self.read_head);
+                let observed_read_head = self.read_head.load(Ordering::Acquire);
+                if slot.sequence.load(Ordering::Acquire) == pos {
+                    break;
+                }
+                // Block until the reader advances from the value we observed.
+                wait_on_read_head(&self.read_head, observed_read_head);
             }
         }
 
-        // 3. Transition EMPTY → WRITING (we own this slot now via fetch_add).
-        self.slots[idx].status.store(WRITING, Ordering::Relaxed);
-
-        // 4. Write data into the slot.
-        // SAFETY: We have exclusive access — no other writer targets this idx
-        // (unique seq via fetch_add + window ensures no wrap-around collision).
-        // The reader won't touch a WRITING slot.
+        // 3. Write data into the slot.
+        // SAFETY: The slot sequence matched our reserved position, so this
+        // producer exclusively owns this slot generation.
         unsafe {
-            *self.slots[idx].value.get() = Some(value);
+            *slot.value.get() = Some(value);
         }
 
-        // 5. Transition WRITING → READY, making it visible to the reader.
-        self.slots[idx].status.store(READY, Ordering::Release);
+        // 4. Publish this generation to the consumer.
+        slot.sequence.store(pos + 1, Ordering::Release);
     }
 
-    /// Batch drain all contiguous READY slots into `out`.
+    /// Batch drain all contiguous ready slots into `out`.
     ///
     /// **Must be called from a single reader thread.**
     ///
-    /// Scans from `read_head` forward, collecting values from contiguous
-    /// READY slots and resetting them to EMPTY. Advances `read_head` once
-    /// at the end (not per-item), and issues a single conditional futex_wake.
+    /// Scans from `read_head` forward, collecting values from contiguous ready
+    /// slot generations. Advances `read_head` once at the end and wakes writers
+    /// that may be blocked on freed slots.
     /// Returns the number of items drained.
     pub fn drain_batch(&self, out: &mut Vec<T>) -> usize {
         let rsn = self.read_head.load(Ordering::Relaxed);
@@ -122,23 +114,24 @@ impl<T> RingBuffer<T> {
         let mut count = 0u64;
         let mut sn = rsn;
 
-        // Scan contiguous READY slots
+        // Scan contiguous ready slot generations.
         while sn != wsn {
             let idx = (sn & self.mask()) as usize;
-            let status = self.slots[idx].status.load(Ordering::Acquire);
+            let slot = &self.slots[idx];
 
-            if status != READY {
+            if slot.sequence.load(Ordering::Acquire) != sn + 1 {
                 break; // gap — writer still in-flight
             }
 
-            // SAFETY: status == READY means the writer is done. We are the sole reader.
-            let value = unsafe { (*self.slots[idx].value.get()).take() };
+            // SAFETY: sequence == sn + 1 means the writer published this
+            // generation. We are the sole reader.
+            let value = unsafe { (*slot.value.get()).take() };
             if let Some(v) = value {
                 out.push(v);
             }
 
-            // Reset slot for reuse
-            self.slots[idx].status.store(EMPTY, Ordering::Release);
+            // Release the slot for the producer position one full lap ahead.
+            slot.sequence.store(sn + self.capacity, Ordering::Release);
             sn += 1;
             count += 1;
         }
@@ -147,17 +140,7 @@ impl<T> RingBuffer<T> {
             // Single atomic store to advance read frontier.
             self.read_head.store(rsn + count, Ordering::Release);
 
-            // Re-load write_head (not the stale wsn snapshot) to check if
-            // writers arrived during the batch and are now blocked on futex.
-            // Writers that saw the old read_head may have hit back-pressure.
-            let current_wsn = self.write_head.load(Ordering::Acquire);
-            if current_wsn.wrapping_sub(rsn) >= self.capacity {
-                // Number of writers that were beyond the window (potentially blocked).
-                let blocked = current_wsn.wrapping_sub(rsn + self.capacity) + 1;
-                // Wake at most the number of slots we freed.
-                let to_wake = blocked.min(count);
-                wake_on_read_head(&self.read_head, to_wake);
-            }
+            wake_on_read_head(&self.read_head);
         }
 
         count as usize
@@ -180,7 +163,7 @@ impl<T> RingBuffer<T> {
             return true;
         }
         let idx = (rsn & self.mask()) as usize;
-        self.slots[idx].status.load(Ordering::Acquire) != READY
+        self.slots[idx].sequence.load(Ordering::Acquire) != rsn + 1
     }
 
     /// Number of reserved but unconsumed items (includes in-flight writes).
@@ -198,7 +181,7 @@ impl<T> RingBuffer<T> {
 
 /// Iterator returned by [`RingBuffer::drain`].
 ///
-/// Consumes contiguous READY slots, stopping at the first gap.
+/// Consumes contiguous ready slots, stopping at the first gap.
 pub struct RingBufferDrain<'a, T> {
     ring: &'a RingBuffer<T>,
 }
@@ -215,33 +198,25 @@ impl<T> Iterator for RingBufferDrain<'_, T> {
         }
 
         let idx = (rsn & self.ring.mask()) as usize;
-        let status = self.ring.slots[idx].status.load(Ordering::Acquire);
+        let slot = &self.ring.slots[idx];
 
-        if status != READY {
+        if slot.sequence.load(Ordering::Acquire) != rsn + 1 {
             return None; // gap — writer still writing, stop here
         }
 
-        // SAFETY: status == READY means the writer is done. We are the sole reader.
-        let value = unsafe { (*self.ring.slots[idx].value.get()).take() };
+        // SAFETY: sequence == rsn + 1 means the writer published this
+        // generation. We are the sole reader.
+        let value = unsafe { (*slot.value.get()).take() };
 
-        // Reset slot for reuse.
-        self.ring.slots[idx].status.store(EMPTY, Ordering::Release);
-
-        // Check if writers might be blocked before advancing read_head.
-        // If write_head - read_head >= capacity, at least one writer
-        // could be waiting on futex. We read write_head here (before store)
-        // to avoid a syscall on every drain when the buffer is not full.
-        let may_have_waiters = wsn.wrapping_sub(rsn) >= self.ring.capacity;
+        // Release the slot for the producer position one full lap ahead.
+        slot.sequence
+            .store(rsn + self.ring.capacity, Ordering::Release);
 
         // Advance read frontier. The Release here pairs with writers'
         // Acquire on read_head for back-pressure.
         self.ring.read_head.store(rsn + 1, Ordering::Release);
 
-        // Only wake if writers might be blocked.
-        // drain() advances by 1, so wake at most 1.
-        if may_have_waiters {
-            wake_on_read_head(&self.ring.read_head, 1);
-        }
+        wake_on_read_head(&self.ring.read_head);
 
         value
     }
@@ -257,20 +232,20 @@ impl<T: Send> MpscQueue<T> for RingBuffer<T> {
     }
 }
 
-/// Block until `read_head` changes. Uses futex on Linux, yield elsewhere.
+/// Block until `read_head` changes from `observed`. Uses futex on Linux, yield elsewhere.
 #[cfg(target_os = "linux")]
 #[inline]
-fn wait_on_read_head(read_head: &AtomicU64) {
+fn wait_on_read_head(read_head: &AtomicU64, observed: u64) {
     // futex operates on u32. On little-endian x86_64, the low 32 bits of
     // the AtomicU64 are at the base address — sufficient for change detection
     // as long as we don't wrap 2^32 during a single wait (practically impossible).
-    let current_low = read_head.load(Ordering::Relaxed) as u32;
+    let observed_low = observed as u32;
     unsafe {
         libc::syscall(
             libc::SYS_futex,
             read_head as *const AtomicU64 as *const u32,
             libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG,
-            current_low,
+            observed_low,
             std::ptr::null::<libc::timespec>(),
         );
     }
@@ -279,27 +254,27 @@ fn wait_on_read_head(read_head: &AtomicU64) {
 
 #[cfg(not(target_os = "linux"))]
 #[inline]
-fn wait_on_read_head(_read_head: &AtomicU64) {
+fn wait_on_read_head(_read_head: &AtomicU64, _observed: u64) {
     std::thread::yield_now();
 }
 
-/// Wake up to `n` writers blocked on `read_head` via futex.
+/// Wake writers blocked on `read_head` via futex.
 #[cfg(target_os = "linux")]
 #[inline]
-fn wake_on_read_head(read_head: &AtomicU64, n: u64) {
+fn wake_on_read_head(read_head: &AtomicU64) {
     unsafe {
         libc::syscall(
             libc::SYS_futex,
             read_head as *const AtomicU64 as *const u32,
             libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG,
-            n as i32,
+            i32::MAX,
         );
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 #[inline]
-fn wake_on_read_head(_read_head: &AtomicU64, _n: u64) {
+fn wake_on_read_head(_read_head: &AtomicU64) {
     // No-op on non-Linux — writers use yield, no blocked threads to wake.
 }
 
@@ -451,7 +426,7 @@ mod tests {
         // Push one complete item
         rb.push(1);
 
-        // Reserve slot 1 but don't mark it READY
+        // Reserve slot 1 but don't publish its sequence.
         let barrier = Arc::new(Barrier::new(2));
         let rb2 = Arc::clone(&rb);
         let barrier2 = Arc::clone(&barrier);
@@ -460,8 +435,7 @@ mod tests {
             let sn = rb2.write_head.fetch_add(1, Ordering::Relaxed);
             let idx = (sn & rb2.mask()) as usize;
 
-            // Write data but don't set READY → gap (stays at WRITING)
-            rb2.slots[idx].status.store(WRITING, Ordering::Relaxed);
+            // Write data but don't publish the generation yet.
             unsafe {
                 *rb2.slots[idx].value.get() = Some(2);
             }
@@ -471,8 +445,8 @@ mod tests {
             // Wait for main thread to attempt drain
             barrier2.wait();
 
-            // Now mark READY
-            rb2.slots[idx].status.store(READY, Ordering::Release);
+            // Now publish the generation.
+            rb2.slots[idx].sequence.store(sn + 1, Ordering::Release);
         });
 
         barrier.wait();

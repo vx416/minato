@@ -63,6 +63,7 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
             }
 
             let app = Router::new().route("/", get(ws_handler));
+            listener.set_nonblocking(true).unwrap();
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
             axum::serve(listener, app).await.unwrap();
         });
@@ -72,8 +73,10 @@ fn start_axum_echo_server() -> std::net::SocketAddr {
     addr
 }
 
+#[cfg(target_os = "linux")]
 type AxumPushTx = tokio::sync::broadcast::Sender<String>;
 
+#[cfg(target_os = "linux")]
 fn start_axum_broadcast_server() -> (std::net::SocketAddr, AxumPushTx) {
     use std::net::TcpListener;
 
@@ -126,6 +129,7 @@ fn start_axum_broadcast_server() -> (std::net::SocketAddr, AxumPushTx) {
                 }),
             );
 
+            listener.set_nonblocking(true).unwrap();
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
             axum::serve(listener, app).await.unwrap();
         });
@@ -366,9 +370,8 @@ fn bench_ws_pingpong(c: &mut Criterion) {
 
         #[cfg(target_os = "linux")]
         {
-            let rb_addr = start_minato_echo_server(std::sync::Arc::new(
-                minato::queue::RingBuffer::new(4096, 4096),
-            ));
+            let rb_addr =
+                start_minato_echo_server(std::sync::Arc::new(minato::queue::RingBuffer::new(4096)));
             let (mut rb_sink, mut rb_stream) = ws_connect(&rt, rb_addr);
             group.bench_function("minato_ringbuf", |b| {
                 b.iter(|| {
@@ -425,9 +428,8 @@ fn bench_ws_pingpong(c: &mut Criterion) {
 
         #[cfg(target_os = "linux")]
         {
-            let rb_addr = start_minato_echo_server(std::sync::Arc::new(
-                minato::queue::RingBuffer::new(4096, 4096),
-            ));
+            let rb_addr =
+                start_minato_echo_server(std::sync::Arc::new(minato::queue::RingBuffer::new(4096)));
             let mut rb_conns = ws_connect_many(&rt, rb_addr, n_conns);
             group.bench_function("minato_ringbuf", |b| {
                 b.iter(|| {
@@ -547,7 +549,7 @@ fn bench_ws_broadcast(c: &mut Criterion) {
     // --- minato with RingBuffer ---
     {
         let (rb_addr, rb_senders_map) =
-            start_minato_broadcast_server(Arc::new(minato::queue::RingBuffer::new(4096, 4096)));
+            start_minato_broadcast_server(Arc::new(minato::queue::RingBuffer::new(4096)));
         let mut rb_conns = ws_connect_many(&rt, rb_addr, n_conns);
 
         // Wait for all on_open callbacks
